@@ -64,18 +64,14 @@ func (client Client) GetServiceTokenDetailsV2() (GetServiceTokenDetailsResponse,
 }
 
 func (client Client) OidcMachineIdentityAuth() (string, error) {
+	tokenEnvironmentName := client.Config.OidcTokenEnvName
+	if tokenEnvironmentName == "" {
+		tokenEnvironmentName = INFISICAL_AUTH_JWT_NAME
+	}
 
-	authJwt := ""
-	tokenEnvironmentName := ""
-	if client.Config.RawOidcJwtToken == "" {
-
-		tokenEnvironmentName = client.Config.OidcTokenEnvName
-		if tokenEnvironmentName == "" {
-			tokenEnvironmentName = INFISICAL_AUTH_JWT_NAME
-		}
+	authJwt := client.Config.OidcJwt
+	if authJwt == "" {
 		authJwt = os.Getenv(tokenEnvironmentName)
-	} else {
-		authJwt = client.Config.RawOidcJwtToken
 	}
 
 	if client.Config.IdentityId == "" {
@@ -83,7 +79,7 @@ func (client Client) OidcMachineIdentityAuth() (string, error) {
 	}
 
 	if authJwt == "" {
-		return "", fmt.Errorf("%s is not present in the environment, and is not passed a raw string", tokenEnvironmentName)
+		return "", fmt.Errorf("the jwt attribute is not set and %s is not present in the environment", tokenEnvironmentName)
 	}
 
 	var loginResponse MachineIdentityAuthResponse
