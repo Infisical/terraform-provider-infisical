@@ -48,6 +48,7 @@ type Config struct {
 	//OIDC Machine Identity Auth
 	IdentityId       string
 	OidcTokenEnvName string
+	RawOidcJwtToken  string
 
 	// Kubernetes Machine Identity Auth
 	ServiceAccountToken     string

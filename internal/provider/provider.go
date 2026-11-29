@@ -81,6 +81,7 @@ type authModel struct {
 type oidcAuthModel struct {
 	IdentityId   types.String `tfsdk:"identity_id"`
 	TokenEnvName types.String `tfsdk:"token_environment_variable_name"`
+	JWTToken     types.String `tfsdk:jwt_token`
 }
 
 type universalAuthModel struct {
@@ -171,6 +172,11 @@ func (p *infisicalProvider) Schema(ctx context.Context, _ provider.SchemaRequest
 								Sensitive:   false,
 								Description: "The environment variable name for the OIDC JWT token. This attribute can also be set using the `INFISICAL_OIDC_AUTH_TOKEN_KEY_NAME` environment variable. Default is `INFISICAL_AUTH_JWT`.",
 							},
+							"jwt_token": schema.StringAttribute{
+								Optional:    true,
+								Sensitive:   false,
+								Description: "The raw JWT token to be used for OIDC authentication. It is recommended to the use `token_environment_variable_name` attribute for most use-cases.",
+							},
 						},
 					},
 					"kubernetes": schema.SingleNestedAttribute{
@@ -242,6 +248,8 @@ func (p *infisicalProvider) Configure(ctx context.Context, req provider.Configur
 	organizationSlug := os.Getenv(infisical.INFISICAL_AUTH_ORGANIZATION_SLUG_ENV_NAME)
 	authMethodName := os.Getenv(infisical.INFISICAL_AUTH_METHOD_NAME)
 
+	rawJwtToken := ""
+
 	if !config.Host.IsNull() {
 		host = config.Host.ValueString()
 	}
@@ -280,8 +288,16 @@ func (p *infisicalProvider) Configure(ctx context.Context, req provider.Configur
 				identityId = config.Auth.Oidc.IdentityId.ValueString()
 			}
 
+			if !config.Auth.Oidc.TokenEnvName.IsNull() && !config.Auth.Oidc.JWTToken.IsNull() {
+				resp.Diagnostics.AddError("Invalid auth config", "Both `token_environment_variable_name` and `jwt_token` configured for OIDC auth. Please update your provider configuration to only use one only at a time.")
+				return
+			}
+
 			if !config.Auth.Oidc.TokenEnvName.IsNull() {
 				oidcTokenEnvName = config.Auth.Oidc.TokenEnvName.ValueString()
+			}
+			if !config.Auth.Oidc.JWTToken.IsNull() {
+				rawJwtToken = config.Auth.Oidc.JWTToken.ValueString()
 			}
 		} else if config.Auth.Universal != nil {
 			authStrategy = infisical.AuthStrategy.UNIVERSAL_MACHINE_IDENTITY
@@ -347,6 +363,7 @@ func (p *infisicalProvider) Configure(ctx context.Context, req provider.Configur
 		ClientSecret:            clientSecret,
 		IdentityId:              identityId,
 		OidcTokenEnvName:        oidcTokenEnvName,
+		RawOidcJwtToken:         rawJwtToken,
 		Token:                   token,
 		ServiceAccountToken:     serviceAccountToken,
 		ServiceAccountTokenPath: serviceAccountTokenPath,
