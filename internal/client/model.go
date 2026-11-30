@@ -5380,3 +5380,31 @@ type DeletePamAccessApprovalPolicyRequest struct {
 type PamAccessApprovalPolicyResponse struct {
 	Policy PamAccessApprovalPolicy `json:"policy"`
 }
+
+type SamlConfig struct {
+	ID                 string   `json:"id"`
+	OrgID              string   `json:"orgId"`
+	AuthProvider       string   `json:"authProvider"`
+	IsActive           bool     `json:"isActive"`
+	EntryPoint         string   `json:"entryPoint"`
+	Issuer             string   `json:"issuer"`
+	Cert               string   `json:"cert"`
+	EnableGroupSync    bool     `json:"enableGroupSync"`
+	MfaSignalAttribute *string  `json:"mfaSignalAttribute"`
+	MfaAuthnContexts   []string `json:"mfaAuthnContexts"`
+	MfaAttributeValues []string `json:"mfaAttributeValues"`
+	AcsURL             string   `json:"acsUrl"`
+	SpEntityID         string   `json:"spEntityId"`
+}
+
+type SamlConfigRequest struct {
+	AuthProvider       string   `json:"authProvider"`
+	IsActive           bool     `json:"isActive"`
+	EntryPoint         string   `json:"entryPoint"`
+	Issuer             string   `json:"issuer"`
+	Cert               string   `json:"cert"`
+	EnableGroupSync    bool     `json:"enableGroupSync"`
+	MfaSignalAttribute *string  `json:"mfaSignalAttribute"`
+	MfaAuthnContexts   []string `json:"mfaAuthnContexts"`
+	MfaAttributeValues []string `json:"mfaAttributeValues"`
+}
