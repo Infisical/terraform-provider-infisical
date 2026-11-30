@@ -19,11 +19,14 @@ import (
 	secretSyncResource "terraform-provider-infisical/internal/provider/resource/secret_sync"
 	secretValidationRuleResource "terraform-provider-infisical/internal/provider/resource/secret_validation_rule"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -81,6 +84,7 @@ type authModel struct {
 type oidcAuthModel struct {
 	IdentityId   types.String `tfsdk:"identity_id"`
 	TokenEnvName types.String `tfsdk:"token_environment_variable_name"`
+	Jwt          types.String `tfsdk:"jwt"`
 }
 
 type universalAuthModel struct {
@@ -171,6 +175,14 @@ func (p *infisicalProvider) Schema(ctx context.Context, _ provider.SchemaRequest
 								Sensitive:   false,
 								Description: "The environment variable name for the OIDC JWT token. This attribute can also be set using the `INFISICAL_OIDC_AUTH_TOKEN_KEY_NAME` environment variable. Default is `INFISICAL_AUTH_JWT`.",
 							},
+							"jwt": schema.StringAttribute{
+								Optional:    true,
+								Sensitive:   true,
+								Description: "The OIDC JWT to log in with. Use this attribute when the JWT comes from a Terraform value, such as a variable or a data source. In most cases, use `token_environment_variable_name` instead. If you do not set `jwt`, the provider reads the JWT from the environment variable that `token_environment_variable_name` names, or from `INFISICAL_AUTH_JWT` by default. Conflicts with `token_environment_variable_name`.",
+								Validators: []validator.String{
+									stringvalidator.ConflictsWith(path.MatchRelative().AtParent().AtName("token_environment_variable_name")),
+								},
+							},
 						},
 					},
 					"kubernetes": schema.SingleNestedAttribute{
@@ -242,6 +254,8 @@ func (p *infisicalProvider) Configure(ctx context.Context, req provider.Configur
 	organizationSlug := os.Getenv(infisical.INFISICAL_AUTH_ORGANIZATION_SLUG_ENV_NAME)
 	authMethodName := os.Getenv(infisical.INFISICAL_AUTH_METHOD_NAME)
 
+	oidcJwt := ""
+
 	if !config.Host.IsNull() {
 		host = config.Host.ValueString()
 	}
@@ -280,8 +294,23 @@ func (p *infisicalProvider) Configure(ctx context.Context, req provider.Configur
 				identityId = config.Auth.Oidc.IdentityId.ValueString()
 			}
 
+			// An unknown value reads as "" and would make the client fall back to the
+			// environment variable, which gives a misleading "not present" error.
+			if config.Auth.Oidc.Jwt.IsUnknown() {
+				resp.Diagnostics.AddAttributeError(
+					path.Root("auth").AtName("oidc").AtName("jwt"),
+					"Unknown OIDC JWT",
+					"The provider cannot log in to Infisical because the value of `jwt` is not known yet. "+
+						"Set `jwt` to a value that Terraform knows during plan, or use `token_environment_variable_name`.",
+				)
+				return
+			}
+
 			if !config.Auth.Oidc.TokenEnvName.IsNull() {
 				oidcTokenEnvName = config.Auth.Oidc.TokenEnvName.ValueString()
+			}
+			if !config.Auth.Oidc.Jwt.IsNull() {
+				oidcJwt = config.Auth.Oidc.Jwt.ValueString()
 			}
 		} else if config.Auth.Universal != nil {
 			authStrategy = infisical.AuthStrategy.UNIVERSAL_MACHINE_IDENTITY
@@ -347,6 +376,7 @@ func (p *infisicalProvider) Configure(ctx context.Context, req provider.Configur
 		ClientSecret:            clientSecret,
 		IdentityId:              identityId,
 		OidcTokenEnvName:        oidcTokenEnvName,
+		OidcJwt:                 oidcJwt,
 		Token:                   token,
 		ServiceAccountToken:     serviceAccountToken,
 		ServiceAccountTokenPath: serviceAccountTokenPath,

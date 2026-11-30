@@ -111,6 +111,7 @@ Optional:
 Optional:
 
 - `identity_id` (String, Sensitive) Machine identity ID. This attribute can also be set using the `INFISICAL_MACHINE_IDENTITY_ID` environment variable
+- `jwt` (String, Sensitive) The OIDC JWT to log in with. Use this attribute when the JWT comes from a Terraform value, such as a variable or a data source. In most cases, use `token_environment_variable_name` instead. If you do not set `jwt`, the provider reads the JWT from the environment variable that `token_environment_variable_name` names, or from `INFISICAL_AUTH_JWT` by default. Conflicts with `token_environment_variable_name`.
 - `token_environment_variable_name` (String) The environment variable name for the OIDC JWT token. This attribute can also be set using the `INFISICAL_OIDC_AUTH_TOKEN_KEY_NAME` environment variable. Default is `INFISICAL_AUTH_JWT`.
 
 

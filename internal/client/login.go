@@ -69,14 +69,17 @@ func (client Client) OidcMachineIdentityAuth() (string, error) {
 		tokenEnvironmentName = INFISICAL_AUTH_JWT_NAME
 	}
 
-	authJwt := os.Getenv(tokenEnvironmentName)
+	authJwt := client.Config.OidcJwt
+	if authJwt == "" {
+		authJwt = os.Getenv(tokenEnvironmentName)
+	}
 
 	if client.Config.IdentityId == "" {
 		return "", fmt.Errorf("you must set the identity ID for the client before making calls")
 	}
 
 	if authJwt == "" {
-		return "", fmt.Errorf("%s is not present in the environment", tokenEnvironmentName)
+		return "", fmt.Errorf("the jwt attribute is not set and %s is not present in the environment", tokenEnvironmentName)
 	}
 
 	var loginResponse MachineIdentityAuthResponse
