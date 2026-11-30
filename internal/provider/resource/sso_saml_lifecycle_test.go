@@ -638,9 +638,6 @@ func TestSsoSamlValidateGroupSync(t *testing.T) {
 	}
 }
 
-// The API trims these values, so after an import state holds the trimmed value while the config may not (a
-// certificate read with file() ends with a newline). The plan must keep the state value when only surrounding
-// whitespace differs, and take the config value for a real change.
 func TestSsoSamlTrimmedFieldsPlanModifier(t *testing.T) {
 	s := ssoSamlTestSchema(t)
 	ctx := context.Background()

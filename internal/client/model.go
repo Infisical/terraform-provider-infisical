@@ -5408,3 +5408,56 @@ type SamlConfigRequest struct {
 	MfaAuthnContexts   []string `json:"mfaAuthnContexts"`
 	MfaAttributeValues []string `json:"mfaAttributeValues"`
 }
+
+type LdapConfig struct {
+	ID                      string `json:"id"`
+	OrgID                   string `json:"orgId"`
+	IsActive                bool   `json:"isActive"`
+	URL                     string `json:"url"`
+	BindDN                  string `json:"bindDN"`
+	BindPass                string `json:"bindPass"`
+	UniqueUserAttribute     string `json:"uniqueUserAttribute"`
+	SearchBase              string `json:"searchBase"`
+	SearchFilter            string `json:"searchFilter"`
+	GroupSearchBase         string `json:"groupSearchBase"`
+	GroupSearchFilter       string `json:"groupSearchFilter"`
+	CaCert                  string `json:"caCert"`
+	ClientCertificate       string `json:"clientCertificate"`
+	HasClientKeyCertificate bool   `json:"hasClientKeyCertificate"`
+}
+
+type LdapConfigRequest struct {
+	IsActive             bool    `json:"isActive"`
+	URL                  string  `json:"url"`
+	BindDN               string  `json:"bindDN"`
+	BindPass             *string `json:"bindPass,omitempty"`
+	UniqueUserAttribute  string  `json:"uniqueUserAttribute"`
+	SearchBase           string  `json:"searchBase"`
+	SearchFilter         string  `json:"searchFilter"`
+	GroupSearchBase      string  `json:"groupSearchBase"`
+	GroupSearchFilter    string  `json:"groupSearchFilter"`
+	CaCert               string  `json:"caCert"`
+	ClientCertificate    string  `json:"clientCertificate"`
+	ClientKeyCertificate *string `json:"clientKeyCertificate,omitempty"`
+}
+
+type LdapGroupMapGroup struct {
+	Slug string `json:"slug"`
+}
+
+type LdapGroupMap struct {
+	ID          string            `json:"id"`
+	LdapGroupCN string            `json:"ldapGroupCN"`
+	Group       LdapGroupMapGroup `json:"group"`
+}
+
+type CreateLdapGroupMapRequest struct {
+	LdapConfigID string `json:"-"`
+	LdapGroupCN  string `json:"ldapGroupCN"`
+	GroupSlug    string `json:"groupSlug"`
+}
+
+type DeleteLdapGroupMapRequest struct {
+	LdapConfigID string
+	GroupMapID   string
+}
