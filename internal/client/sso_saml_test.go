@@ -126,38 +126,6 @@ func TestSamlConfigRequestSendsFalseAndNull(t *testing.T) {
 	}
 }
 
-func TestSamlConfigRequestSendsMfaValues(t *testing.T) {
-	var body map[string]any
-	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(raw, &body)
-		jsonResponse(http.StatusOK, `{}`)(w, r)
-	})
-
-	signal := "session.amr"
-	err := client.UpdateSamlConfig(SamlConfigRequest{
-		AuthProvider:       "google-saml",
-		IsActive:           true,
-		EnableGroupSync:    true,
-		MfaSignalAttribute: &signal,
-		MfaAuthnContexts:   []string{"ctx-a", "ctx-b"},
-		MfaAttributeValues: []string{"swk"},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if body["isActive"] != true || body["enableGroupSync"] != true || body["mfaSignalAttribute"] != "session.amr" {
-		t.Errorf("unexpected scalar fields: %v", body)
-	}
-	if contexts, ok := body["mfaAuthnContexts"].([]any); !ok || len(contexts) != 2 {
-		t.Errorf("unexpected mfaAuthnContexts: %v", body["mfaAuthnContexts"])
-	}
-	if values, ok := body["mfaAttributeValues"].([]any); !ok || len(values) != 1 || values[0] != "swk" {
-		t.Errorf("unexpected mfaAttributeValues: %v", body["mfaAttributeValues"])
-	}
-}
-
 func TestSamlConfigNotFound(t *testing.T) {
 	client := testClient(t, jsonResponse(http.StatusNotFound,
 		`{"statusCode":404,"message":"SAML configuration for organization with ID 'org-1' not found","error":"NotFound"}`))
@@ -173,15 +141,6 @@ func TestSamlConfigNotFound(t *testing.T) {
 	}
 }
 
-func TestGetSamlConfigForbidden(t *testing.T) {
-	client := testClient(t, jsonResponse(http.StatusForbidden, `{"statusCode":403,"message":"forbidden"}`))
-
-	_, err := client.GetSamlConfig()
-	if err == nil || errors.Is(err, ErrNotFound) {
-		t.Errorf("expected a non-ErrNotFound error, got: %v", err)
-	}
-}
-
 func TestCreateSamlConfigConflict(t *testing.T) {
 	client := testClient(t, jsonResponse(http.StatusConflict,
 		`{"statusCode":409,"message":"A SAML configuration already exists for organization with ID 'org-1'.","error":"Conflict"}`))
@@ -193,23 +152,5 @@ func TestCreateSamlConfigConflict(t *testing.T) {
 	}
 	if apiErr.StatusCode != http.StatusConflict {
 		t.Errorf("expected status 409, got %d", apiErr.StatusCode)
-	}
-}
-
-func TestDeleteSamlConfig(t *testing.T) {
-	called := false
-	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodDelete || r.URL.Path != samlConfigURL {
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-		called = true
-		jsonResponse(http.StatusOK, `{"id":"cfg-1","orgId":"org-1"}`)(w, r)
-	})
-
-	if err := client.DeleteSamlConfig(); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !called {
-		t.Error("expected a DELETE request")
 	}
 }

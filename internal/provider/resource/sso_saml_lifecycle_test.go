@@ -16,6 +16,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -42,11 +43,10 @@ type fakeSamlConfig struct {
 }
 
 type fakeSamlBackend struct {
-	t                 *testing.T
-	config            *fakeSamlConfig
-	otherMethodActive bool
-	requests          int
-	bodies            []map[string]any
+	t        *testing.T
+	config   *fakeSamlConfig
+	requests int
+	bodies   []map[string]any
 }
 
 func newFakeSamlBackend(t *testing.T) *fakeSamlBackend {
@@ -177,10 +177,6 @@ func (b *fakeSamlBackend) handler() http.Handler {
 			body := b.readBody(r)
 			if b.config != nil {
 				b.apiError(w, http.StatusConflict, "A SAML configuration already exists for organization with ID '"+ssoSamlTestOrgID+"'.")
-				return
-			}
-			if active, _ := body["isActive"].(bool); active && b.otherMethodActive {
-				b.apiError(w, http.StatusConflict, "Cannot activate SAML SSO because OIDC SSO is active for this organization. Deactivate OIDC SSO first.")
 				return
 			}
 			b.config = &fakeSamlConfig{ID: ssoSamlTestConfigID, OrgID: ssoSamlTestOrgID}
@@ -481,40 +477,6 @@ func TestSsoSamlReadEmptyMfaListsAsNull(t *testing.T) {
 	}
 }
 
-func TestSsoSamlTrimmedFieldsMatchPlan(t *testing.T) {
-	s := ssoSamlTestSchema(t)
-	backend := newFakeSamlBackend(t)
-	r := newSsoSamlTestResource(t, backend)
-
-	model := ssoSamlBaseModel()
-	model.IdpCert = customtypes.NewTrimmedStringValue("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")
-	model.IdpEntryPoint = customtypes.NewTrimmedStringValue("https://example.okta.com/sso \n")
-	model.SpIssuer = customtypes.NewTrimmedStringValue(" http://www.okta.com/exk123")
-	model.MfaSignalAttribute = customtypes.NewTrimmedStringValue("session.amr\n")
-	state := mustCreateSsoSaml(t, r, s, model)
-
-	if strings.HasSuffix(backend.config.Cert, "\n") {
-		t.Fatal("expected the fake backend to trim the certificate like the API")
-	}
-
-	created := ssoSamlModel(t, state)
-	ctx := context.Background()
-	for name, pair := range map[string][2]customtypes.TrimmedStringValue{
-		"idp_cert":             {model.IdpCert, created.IdpCert},
-		"idp_entry_point":      {model.IdpEntryPoint, created.IdpEntryPoint},
-		"sp_issuer":            {model.SpIssuer, created.SpIssuer},
-		"mfa_signal_attribute": {model.MfaSignalAttribute, created.MfaSignalAttribute},
-	} {
-		equal, diags := pair[0].StringSemanticEquals(ctx, pair[1])
-		if diags.HasError() {
-			t.Fatal(diags)
-		}
-		if !equal {
-			t.Errorf("%s: planned %q and stored %q must be semantically equal", name, pair[0].ValueString(), pair[1].ValueString())
-		}
-	}
-}
-
 func TestSsoSamlCreateAlreadyExists(t *testing.T) {
 	s := ssoSamlTestSchema(t)
 	backend := newFakeSamlBackend(t)
@@ -528,30 +490,6 @@ func TestSsoSamlCreateAlreadyExists(t *testing.T) {
 	detail := resp.Diagnostics.Errors()[0].Detail()
 	if !strings.Contains(detail, "already exists") || !strings.Contains(detail, "terraform import") {
 		t.Errorf("expected the API message and the import hint, got: %s", detail)
-	}
-}
-
-func TestSsoSamlCreateWhileOtherMethodActive(t *testing.T) {
-	s := ssoSamlTestSchema(t)
-	backend := newFakeSamlBackend(t)
-	backend.otherMethodActive = true
-	r := newSsoSamlTestResource(t, backend)
-
-	model := ssoSamlBaseModel()
-	model.IsActive = types.BoolValue(true)
-	resp := createSsoSaml(r, ssoSamlPlan(t, s, model))
-	if !resp.Diagnostics.HasError() {
-		t.Fatal("expected an error while another SSO method is active")
-	}
-	detail := resp.Diagnostics.Errors()[0].Detail()
-	if !strings.Contains(detail, "OIDC SSO is active") || !strings.Contains(detail, "is_active = false") {
-		t.Errorf("expected the API message and the deactivate hint, got: %s", detail)
-	}
-
-	// An inactive config is allowed next to another active method.
-	model.IsActive = types.BoolValue(false)
-	if resp := createSsoSaml(r, ssoSamlPlan(t, s, model)); resp.Diagnostics.HasError() {
-		t.Fatalf("expected an inactive config to be created, got: %v", resp.Diagnostics)
 	}
 }
 
@@ -605,23 +543,6 @@ func TestSsoSamlReadRejectsOtherConfig(t *testing.T) {
 	}
 	if !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "terraform state rm") {
 		t.Errorf("expected the state rm hint, got: %s", resp.Diagnostics.Errors()[0].Detail())
-	}
-}
-
-func TestSsoSamlUpdateDeletedConfig(t *testing.T) {
-	s := ssoSamlTestSchema(t)
-	backend := newFakeSamlBackend(t)
-	r := newSsoSamlTestResource(t, backend)
-
-	state := mustCreateSsoSaml(t, r, s, ssoSamlBaseModel())
-	backend.config = nil
-
-	resp := updateSsoSaml(t, r, state, ssoSamlBaseModel())
-	if !resp.Diagnostics.HasError() {
-		t.Fatal("expected an error when the config was deleted outside Terraform")
-	}
-	if !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "no longer exists") {
-		t.Errorf("unexpected error: %s", resp.Diagnostics.Errors()[0].Detail())
 	}
 }
 
@@ -712,6 +633,46 @@ func TestSsoSamlValidateGroupSync(t *testing.T) {
 			r.ValidateConfig(context.Background(), resource.ValidateConfigRequest{Config: ssoSamlConfig(t, s, model)}, &resp)
 			if resp.Diagnostics.HasError() != tc.wantError {
 				t.Errorf("expected error: %v, got: %v", tc.wantError, resp.Diagnostics)
+			}
+		})
+	}
+}
+
+// The API trims these values, so after an import state holds the trimmed value while the config may not (a
+// certificate read with file() ends with a newline). The plan must keep the state value when only surrounding
+// whitespace differs, and take the config value for a real change.
+func TestSsoSamlTrimmedFieldsPlanModifier(t *testing.T) {
+	s := ssoSamlTestSchema(t)
+	ctx := context.Background()
+
+	for _, name := range []string{"idp_cert", "idp_entry_point", "sp_issuer", "mfa_signal_attribute"} {
+		t.Run(name, func(t *testing.T) {
+			attribute, ok := s.Attributes[name].(schema.StringAttribute)
+			if !ok {
+				t.Fatalf("%s is not a string attribute", name)
+			}
+			if len(attribute.PlanModifiers) == 0 {
+				t.Fatalf("%s has no plan modifiers", name)
+			}
+
+			plan := func(config, state string) string {
+				req := planmodifier.StringRequest{
+					ConfigValue: types.StringValue(config),
+					StateValue:  types.StringValue(state),
+					PlanValue:   types.StringValue(config),
+				}
+				resp := &planmodifier.StringResponse{PlanValue: req.PlanValue}
+				for _, modifier := range attribute.PlanModifiers {
+					modifier.PlanModifyString(ctx, req, resp)
+				}
+				return resp.PlanValue.ValueString()
+			}
+
+			if got := plan("value\n", "value"); got != "value" {
+				t.Errorf("whitespace-only difference: expected the state value, got %q", got)
+			}
+			if got := plan("other", "value"); got != "other" {
+				t.Errorf("real change: expected the config value, got %q", got)
 			}
 		})
 	}

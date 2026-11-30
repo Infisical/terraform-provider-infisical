@@ -10,6 +10,7 @@ import (
 	infisical "terraform-provider-infisical/internal/client"
 	infisicalerrors "terraform-provider-infisical/internal/errors"
 	"terraform-provider-infisical/internal/pkg/customtypes"
+	pkg "terraform-provider-infisical/internal/pkg/modifiers"
 	infisicaltf "terraform-provider-infisical/internal/pkg/terraform"
 
 	"github.com/hashicorp/go-uuid"
@@ -66,6 +67,7 @@ func (r *SsoSamlResource) Metadata(_ context.Context, req resource.MetadataReque
 
 func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	notBlank := []validator.String{stringvalidator.RegexMatches(regexp.MustCompile(`\S`), "must not be empty")}
+	trimEqual := []planmodifier.String{pkg.TrimEqualityModifier{}}
 	mfaValues := []validator.Set{
 		setvalidator.SizeBetween(1, 20),
 		setvalidator.ValueStringsAre(
@@ -94,22 +96,25 @@ func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Validators:  []validator.String{stringvalidator.OneOf(ssoSamlAuthProviders...)},
 			},
 			"idp_entry_point": schema.StringAttribute{
-				Description: "The URL where Infisical sends users to log in at the identity provider. Okta: Identity Provider Single Sign-On URL. Azure: Login URL. JumpCloud and Keycloak: IdP URL. Google: SSO URL. Auth0: Identity Provider Login URL.",
-				Required:    true,
-				CustomType:  customtypes.TrimmedStringType{},
-				Validators:  notBlank,
+				Description:   "The URL where Infisical sends users to log in at the identity provider. Okta: Identity Provider Single Sign-On URL. Azure: Login URL. JumpCloud and Keycloak: IdP URL. Google: SSO URL. Auth0: Identity Provider Login URL.",
+				Required:      true,
+				CustomType:    customtypes.TrimmedStringType{},
+				Validators:    notBlank,
+				PlanModifiers: trimEqual,
 			},
 			"sp_issuer": schema.StringAttribute{
-				Description: "The value Infisical sends as the Issuer in SAML requests to your identity provider. For Google and Keycloak, use the SP Entity ID or Client ID configured in the IdP (usually your Infisical URL). For Entra ID, use the Application ID. For Okta, Auth0 and JumpCloud, the IdP does not check this value.",
-				Required:    true,
-				CustomType:  customtypes.TrimmedStringType{},
-				Validators:  notBlank,
+				Description:   "The value Infisical sends as the Issuer in SAML requests to your identity provider. For Google and Keycloak, use the SP Entity ID or Client ID configured in the IdP (usually your Infisical URL). For Entra ID, use the Application ID. For Okta, Auth0 and JumpCloud, the IdP does not check this value.",
+				Required:      true,
+				CustomType:    customtypes.TrimmedStringType{},
+				Validators:    notBlank,
+				PlanModifiers: trimEqual,
 			},
 			"idp_cert": schema.StringAttribute{
-				Description: "The X.509 certificate the identity provider signs SAML responses with, in PEM format (`-----BEGIN CERTIFICATE-----`). Infisical uses it to check that a login really comes from the identity provider. Surrounding whitespace is ignored, so `file()` works as is.",
-				Required:    true,
-				CustomType:  customtypes.TrimmedStringType{},
-				Validators:  notBlank,
+				Description:   "The X.509 certificate the identity provider signs SAML responses with, in PEM format (`-----BEGIN CERTIFICATE-----`). Infisical uses it to check that a login really comes from the identity provider. Surrounding whitespace is ignored, so `file()` works as is.",
+				Required:      true,
+				CustomType:    customtypes.TrimmedStringType{},
+				Validators:    notBlank,
+				PlanModifiers: trimEqual,
 			},
 			"is_active": schema.BoolAttribute{
 				Description: "Whether users can log in with SAML (UI: Enable SAML). Cannot be `true` while Google OAuth is enforced or another SSO method (OIDC or LDAP) is active. Defaults to `false`.",
@@ -124,10 +129,11 @@ func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Default:     booldefault.StaticBool(false),
 			},
 			"mfa_signal_attribute": schema.StringAttribute{
-				Description: "The name of the SAML attribute in which the identity provider lists the login methods the user completed, for example an Okta attribute set to `session.amr`. When not set, Infisical reads `http://schemas.microsoft.com/claims/authnmethodsreferences` for `azure-saml` and `amr` for every other provider. Only used when the organization trusts MFA done at the identity provider.",
-				Optional:    true,
-				CustomType:  customtypes.TrimmedStringType{},
-				Validators:  append([]validator.String{stringvalidator.LengthAtMost(512)}, notBlank...),
+				Description:   "The name of the SAML attribute in which the identity provider lists the login methods the user completed, for example an Okta attribute set to `session.amr`. When not set, Infisical reads `http://schemas.microsoft.com/claims/authnmethodsreferences` for `azure-saml` and `amr` for every other provider. Only used when the organization trusts MFA done at the identity provider.",
+				Optional:      true,
+				CustomType:    customtypes.TrimmedStringType{},
+				Validators:    append([]validator.String{stringvalidator.LengthAtMost(512)}, notBlank...),
+				PlanModifiers: trimEqual,
 			},
 			"mfa_authn_contexts": schema.SetAttribute{
 				Description: "Extra `AuthnContextClassRef` values that Infisical treats as proof of MFA at the identity provider, on top of the standard two-factor classes. At most 20. Only used when the organization trusts MFA done at the identity provider.",
