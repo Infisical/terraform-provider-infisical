@@ -79,7 +79,7 @@ func (r *SsoOidcResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 	nonEmpty := []validator.String{stringvalidator.LengthAtLeast(1)}
 
 	resp.Schema = schema.Schema{
-		Description: "Manage the OIDC SSO configuration of the organization. An organization has at most one OIDC configuration, and it belongs to the organization of the machine identity. " +
+		Description: "Manage the OIDC SSO configuration of the organization. " +
 			"Set either `discovery_url` or `custom`. " +
 			"A change to `discovery_url`, `custom`, `client_id`, the client secret, `allowed_email_domains`, `jwt_signature_algorithm` or `is_active` turns off SSO enforcement and SCIM for the organization in Infisical, and destroying this resource turns them off too. " +
 			"A change to `manage_group_memberships`, `mfa_claim_name` or `mfa_amr_values` alone keeps them on. " +

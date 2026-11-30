@@ -3,12 +3,12 @@
 page_title: "infisical_email_domain Resource - terraform-provider-infisical"
 subcategory: "SSO"
 description: |-
-  Claim an email domain for the organization. The domain belongs to the organization of the machine identity. A new domain is pending: publish the DNS record in verification_record, then verify the domain with infisical_email_domain_verification. The verification code expires 7 days after the domain is created. Only Machine Identity authentication is supported for this resource.
+  Claim an email domain for the organization. A new domain is pending: publish the DNS record in verification_record, then verify the domain with infisical_email_domain_verification. The verification code expires 7 days after the domain is created. Only Machine Identity authentication is supported for this resource.
 ---
 
 # infisical_email_domain (Resource)
 
-Claim an email domain for the organization. The domain belongs to the organization of the machine identity. A new domain is pending: publish the DNS record in `verification_record`, then verify the domain with `infisical_email_domain_verification`. The verification code expires 7 days after the domain is created. Only Machine Identity authentication is supported for this resource.
+Claim an email domain for the organization. A new domain is pending: publish the DNS record in `verification_record`, then verify the domain with `infisical_email_domain_verification`. The verification code expires 7 days after the domain is created. Only Machine Identity authentication is supported for this resource.
 
 ## Example Usage
 

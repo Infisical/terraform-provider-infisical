@@ -48,7 +48,7 @@ func (r *SsoSettingsResource) Metadata(_ context.Context, req resource.MetadataR
 
 func (r *SsoSettingsResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Manage the SSO enforcement settings of the organization. An organization has one set of these settings, and they belong to the organization of the machine identity. " +
+		Description: "Manage the SSO enforcement settings of the organization. " +
 			"Destroying this resource sets every setting back to its default. " +
 			"Only Machine Identity authentication is supported for this resource, and only for a root organization: sub-organizations cannot manage SSO.",
 		Attributes: map[string]schema.Attribute{

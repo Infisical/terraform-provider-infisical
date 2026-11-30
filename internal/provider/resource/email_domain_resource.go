@@ -51,7 +51,7 @@ func (r *EmailDomainResource) Metadata(_ context.Context, req resource.MetadataR
 
 func (r *EmailDomainResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Claim an email domain for the organization. The domain belongs to the organization of the machine identity. " +
+		Description: "Claim an email domain for the organization. " +
 			"A new domain is pending: publish the DNS record in `verification_record`, then verify the domain with `infisical_email_domain_verification`. " +
 			"The verification code expires 7 days after the domain is created. Only Machine Identity authentication is supported for this resource.",
 		Attributes: map[string]schema.Attribute{
