@@ -116,7 +116,7 @@ for file in "$DOCS_DIR/resources/"*.md; do
             update_subcategory "$file" "PAM";;
 
         # SSO
-        sso_*)
+        sso_*|email_domain|email_domain_*)
             update_subcategory "$file" "SSO";;
     esac
 done
