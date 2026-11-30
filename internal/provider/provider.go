@@ -444,6 +444,7 @@ func (p *infisicalProvider) Resources(_ context.Context) []func() resource.Resou
 		infisicalResource.NewSsoSettingsResource,
 		infisicalResource.NewSsoSamlResource,
 		infisicalResource.NewSsoLdapResource,
+		infisicalResource.NewSsoLdapGroupMapResource,
 		infisicalResource.NewGroupMachineIdentityResource,
 		infisicalResource.NewSubOrganizationGroupResource,
 		infisicalResource.NewProjectScopedIdentityResource,
