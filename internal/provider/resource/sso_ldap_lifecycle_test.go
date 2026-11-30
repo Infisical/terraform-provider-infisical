@@ -26,7 +26,6 @@ import (
 const (
 	ssoLdapTestOrgID    = "5b6c7d8e-9f01-4a23-8b45-6c7d8e9f0a1b"
 	ssoLdapTestConfigID = "0a1b2c3d-4e5f-4061-8273-9a0b1c2d3e4f"
-	ssoLdapTypeName     = "infisical_sso_ldap"
 )
 
 type fakeLdapConfig struct {
@@ -44,11 +43,22 @@ type fakeLdapConfig struct {
 	ClientKeyCertificate string
 }
 
+type fakeLdapGroupMap struct {
+	ID          string
+	LdapGroupCN string
+	GroupSlug   string
+}
+
 type fakeLdapBackend struct {
 	t           *testing.T
 	config      *fakeLdapConfig
 	postBodies  []map[string]any
 	patchBodies []map[string]any
+
+	directoryGroups []string
+	groupSlugs      map[string]bool
+	groupMaps       []fakeLdapGroupMap
+	nextGroupMapID  int
 }
 
 func (b *fakeLdapBackend) writeJSON(w http.ResponseWriter, status int, body any) {
@@ -153,10 +163,100 @@ func (b *fakeLdapBackend) handler() http.Handler {
 			return
 		}
 		b.config = nil
+		b.groupMaps = nil
 		b.writeJSON(w, http.StatusOK, map[string]any{"id": ssoLdapTestConfigID})
 	})
 
+	b.groupMapRoutes(mux, path+"/{configId}/group-maps")
 	return mux
+}
+
+func (b *fakeLdapBackend) groupMapRoutes(mux *http.ServeMux, path string) {
+	configMissing := func(w http.ResponseWriter, r *http.Request) bool {
+		if b.config == nil || r.PathValue("configId") != ssoLdapTestConfigID {
+			b.apiError(w, http.StatusNotFound, "Failed to find organization LDAP data")
+			return true
+		}
+		return false
+	}
+
+	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+		if configMissing(w, r) {
+			return
+		}
+		list := []map[string]any{}
+		for _, m := range b.groupMaps {
+			list = append(list, map[string]any{
+				"id": m.ID, "ldapConfigId": ssoLdapTestConfigID, "ldapGroupCN": m.LdapGroupCN,
+				"group": map[string]any{"id": "group-" + m.GroupSlug, "name": m.GroupSlug, "slug": m.GroupSlug},
+			})
+		}
+		b.writeJSON(w, http.StatusOK, list)
+	})
+
+	mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			LdapGroupCN string `json:"ldapGroupCN"`
+			GroupSlug   string `json:"groupSlug"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			b.apiError(w, http.StatusUnprocessableEntity, "Invalid body")
+			return
+		}
+		if configMissing(w, r) {
+			return
+		}
+		if b.config.GroupSearchBase == "" {
+			b.apiError(w, http.StatusBadRequest, "Configure a group search base in your LDAP configuration in order to proceed.")
+			return
+		}
+
+		// The directory matches cn without regard to case; Infisical prefers the exact spelling and stores the
+		// directory's spelling.
+		var matched string
+		for _, cn := range b.directoryGroups {
+			if cn == body.LdapGroupCN {
+				matched = cn
+				break
+			}
+			if strings.EqualFold(cn, body.LdapGroupCN) {
+				matched = cn
+			}
+		}
+		if matched == "" {
+			b.apiError(w, http.StatusNotFound, "Failed to find LDAP Group CN")
+			return
+		}
+		if !b.groupSlugs[body.GroupSlug] {
+			b.apiError(w, http.StatusNotFound, fmt.Sprintf("Failed to find group with slug '%s'", body.GroupSlug))
+			return
+		}
+		for _, m := range b.groupMaps {
+			if m.LdapGroupCN == matched && m.GroupSlug == body.GroupSlug {
+				b.apiError(w, http.StatusConflict, fmt.Sprintf("LDAP group '%s' is already mapped to group '%s'.", matched, body.GroupSlug))
+				return
+			}
+		}
+
+		b.nextGroupMapID++
+		m := fakeLdapGroupMap{ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", b.nextGroupMapID), LdapGroupCN: matched, GroupSlug: body.GroupSlug}
+		b.groupMaps = append(b.groupMaps, m)
+		b.writeJSON(w, http.StatusOK, map[string]any{"id": m.ID, "ldapConfigId": ssoLdapTestConfigID, "ldapGroupCN": m.LdapGroupCN, "groupId": "group-" + m.GroupSlug})
+	})
+
+	mux.HandleFunc("DELETE "+path+"/{groupMapId}", func(w http.ResponseWriter, r *http.Request) {
+		if configMissing(w, r) {
+			return
+		}
+		for i, m := range b.groupMaps {
+			if m.ID == r.PathValue("groupMapId") {
+				b.groupMaps = append(b.groupMaps[:i], b.groupMaps[i+1:]...)
+				b.writeJSON(w, http.StatusOK, map[string]any{"id": m.ID})
+				return
+			}
+		}
+		b.apiError(w, http.StatusNotFound, "LDAP group map not found")
+	})
 }
 
 func (b *fakeLdapBackend) lastPatch(t *testing.T) map[string]any {
@@ -168,7 +268,8 @@ func (b *fakeLdapBackend) lastPatch(t *testing.T) map[string]any {
 }
 
 type ssoLdapTestProvider struct {
-	client *infisical.Client
+	client      *infisical.Client
+	newResource func() resource.Resource
 }
 
 func (p *ssoLdapTestProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -183,7 +284,7 @@ func (p *ssoLdapTestProvider) Configure(_ context.Context, _ provider.ConfigureR
 }
 
 func (p *ssoLdapTestProvider) Resources(_ context.Context) []func() resource.Resource {
-	return []func() resource.Resource{NewSsoLdapResource}
+	return []func() resource.Resource{p.newResource}
 }
 
 func (p *ssoLdapTestProvider) DataSources(_ context.Context) []func() datasource.DataSource {
@@ -191,20 +292,28 @@ func (p *ssoLdapTestProvider) DataSources(_ context.Context) []func() datasource
 }
 
 type ssoLdapHarness struct {
-	t       *testing.T
-	backend *fakeLdapBackend
-	server  tfprotov6.ProviderServer
-	schema  schema.Schema
-	objType tftypes.Object
-	state   tftypes.Value
-	private []byte
+	t        *testing.T
+	typeName string
+	backend  *fakeLdapBackend
+	server   tfprotov6.ProviderServer
+	schema   schema.Schema
+	objType  tftypes.Object
+	state    tftypes.Value
+	private  []byte
+
+	// lastReplace holds the attributes that forced a replacement in the last plan.
+	lastReplace []*tftypes.AttributePath
 }
 
 func newSsoLdapHarness(t *testing.T) *ssoLdapHarness {
 	t.Helper()
+	return newSsoTestHarness(t, &fakeLdapBackend{t: t}, NewSsoLdapResource)
+}
+
+func newSsoTestHarness(t *testing.T, backend *fakeLdapBackend, newResource func() resource.Resource) *ssoLdapHarness {
+	t.Helper()
 	ctx := context.Background()
 
-	backend := &fakeLdapBackend{t: t}
 	httpServer := httptest.NewServer(backend.handler())
 	t.Cleanup(httpServer.Close)
 	client := &infisical.Client{Config: infisical.Config{
@@ -212,7 +321,7 @@ func newSsoLdapHarness(t *testing.T) *ssoLdapHarness {
 		IsMachineIdentityAuth: true,
 	}}
 
-	server := providerserver.NewProtocol6(&ssoLdapTestProvider{client: client})()
+	server := providerserver.NewProtocol6(&ssoLdapTestProvider{client: client, newResource: newResource})()
 	emptyType := tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}
 	emptyConfig, err := tfprotov6.NewDynamicValue(emptyType, tftypes.NewValue(emptyType, map[string]tftypes.Value{}))
 	if err != nil {
@@ -224,13 +333,18 @@ func newSsoLdapHarness(t *testing.T) *ssoLdapHarness {
 	}
 	requireNoDiagnostics(t, configured.Diagnostics)
 
-	s := ssoLdapTestSchema(t)
+	r := newResource()
+	var metadata resource.MetadataResponse
+	r.Metadata(ctx, resource.MetadataRequest{ProviderTypeName: "infisical"}, &metadata)
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+	s := schemaResp.Schema
 	objType, ok := s.Type().TerraformType(ctx).(tftypes.Object)
 	if !ok {
 		t.Fatal("schema type is not an object")
 	}
 
-	return &ssoLdapHarness{t: t, backend: backend, server: server, schema: s, objType: objType, state: tftypes.NewValue(objType, nil)}
+	return &ssoLdapHarness{t: t, typeName: metadata.TypeName, backend: backend, server: server, schema: s, objType: objType, state: tftypes.NewValue(objType, nil)}
 }
 
 func (h *ssoLdapHarness) config(attributes map[string]any) tftypes.Value {
@@ -295,7 +409,7 @@ func (h *ssoLdapHarness) plan(config tftypes.Value) (tftypes.Value, []byte, []*t
 	ctx := context.Background()
 
 	validated, err := h.server.ValidateResourceConfig(ctx, &tfprotov6.ValidateResourceConfigRequest{
-		TypeName:           ssoLdapTypeName,
+		TypeName:           h.typeName,
 		Config:             h.dynamic(config),
 		ClientCapabilities: &tfprotov6.ValidateResourceConfigClientCapabilities{WriteOnlyAttributesAllowed: true},
 	})
@@ -307,7 +421,7 @@ func (h *ssoLdapHarness) plan(config tftypes.Value) (tftypes.Value, []byte, []*t
 	}
 
 	planned, err := h.server.PlanResourceChange(ctx, &tfprotov6.PlanResourceChangeRequest{
-		TypeName:         ssoLdapTypeName,
+		TypeName:         h.typeName,
 		PriorState:       h.dynamic(h.state),
 		ProposedNewState: h.dynamic(h.proposedNewState(config)),
 		Config:           h.dynamic(config),
@@ -319,6 +433,7 @@ func (h *ssoLdapHarness) plan(config tftypes.Value) (tftypes.Value, []byte, []*t
 	if hasErrorDiagnostic(planned.Diagnostics) {
 		return tftypes.Value{}, nil, planned.Diagnostics
 	}
+	h.lastReplace = planned.RequiresReplace
 	return h.value(planned.PlannedState), planned.PlannedPrivate, nil
 }
 
@@ -328,8 +443,17 @@ func (h *ssoLdapHarness) apply(config tftypes.Value) []*tfprotov6.Diagnostic {
 	if diags != nil {
 		return diags
 	}
+	if len(h.lastReplace) > 0 && !h.state.IsNull() {
+		if diags := h.destroy(); hasErrorDiagnostic(diags) {
+			return diags
+		}
+		h.state, h.private = tftypes.NewValue(h.objType, nil), nil
+		if planned, plannedPrivate, diags = h.plan(config); diags != nil {
+			return diags
+		}
+	}
 	applied, err := h.server.ApplyResourceChange(context.Background(), &tfprotov6.ApplyResourceChangeRequest{
-		TypeName:       ssoLdapTypeName,
+		TypeName:       h.typeName,
 		PriorState:     h.dynamic(h.state),
 		PlannedState:   h.dynamic(planned),
 		Config:         h.dynamic(config),
@@ -354,7 +478,7 @@ func (h *ssoLdapHarness) mustApply(config tftypes.Value) {
 func (h *ssoLdapHarness) refresh() {
 	h.t.Helper()
 	read, err := h.server.ReadResource(context.Background(), &tfprotov6.ReadResourceRequest{
-		TypeName:     ssoLdapTypeName,
+		TypeName:     h.typeName,
 		CurrentState: h.dynamic(h.state),
 		Private:      h.private,
 	})
@@ -379,7 +503,7 @@ func (h *ssoLdapHarness) requireNoChanges(config tftypes.Value) {
 func (h *ssoLdapHarness) importID(id string) []*tfprotov6.Diagnostic {
 	h.t.Helper()
 	imported, err := h.server.ImportResourceState(context.Background(), &tfprotov6.ImportResourceStateRequest{
-		TypeName: ssoLdapTypeName,
+		TypeName: h.typeName,
 		ID:       id,
 	})
 	if err != nil {
@@ -398,7 +522,7 @@ func (h *ssoLdapHarness) destroy() []*tfprotov6.Diagnostic {
 	h.t.Helper()
 	null := tftypes.NewValue(h.objType, nil)
 	applied, err := h.server.ApplyResourceChange(context.Background(), &tfprotov6.ApplyResourceChangeRequest{
-		TypeName:     ssoLdapTypeName,
+		TypeName:     h.typeName,
 		PriorState:   h.dynamic(h.state),
 		PlannedState: h.dynamic(null),
 		Config:       h.dynamic(null),
