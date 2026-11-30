@@ -2,14 +2,20 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 
 	infisical "terraform-provider-infisical/internal/client"
+	infisicalerrors "terraform-provider-infisical/internal/errors"
 	"terraform-provider-infisical/internal/pkg/customtypes"
+	infisicaltf "terraform-provider-infisical/internal/pkg/terraform"
 
+	"github.com/hashicorp/go-uuid"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -24,7 +30,16 @@ const ssoSamlGroupSyncProvider = "google-saml"
 
 var ssoSamlAuthProviders = []string{"okta-saml", "azure-saml", "jumpcloud-saml", "google-saml", "keycloak-saml", "auth0-saml"}
 
-var ssoSamlNoSurroundingWhitespace = regexp.MustCompile(`^\S(.*\S)?$`)
+var (
+	_ resource.Resource                   = &SsoSamlResource{}
+	_ resource.ResourceWithConfigure      = &SsoSamlResource{}
+	_ resource.ResourceWithImportState    = &SsoSamlResource{}
+	_ resource.ResourceWithValidateConfig = &SsoSamlResource{}
+)
+
+func NewSsoSamlResource() resource.Resource {
+	return &SsoSamlResource{}
+}
 
 type SsoSamlResource struct {
 	client *infisical.Client
@@ -34,11 +49,11 @@ type SsoSamlResourceModel struct {
 	ID                 types.String                   `tfsdk:"id"`
 	AuthProvider       types.String                   `tfsdk:"auth_provider"`
 	IdpEntryPoint      customtypes.TrimmedStringValue `tfsdk:"idp_entry_point"`
-	Issuer             customtypes.TrimmedStringValue `tfsdk:"issuer"`
+	SpIssuer           customtypes.TrimmedStringValue `tfsdk:"sp_issuer"`
 	IdpCert            customtypes.TrimmedStringValue `tfsdk:"idp_cert"`
 	IsActive           types.Bool                     `tfsdk:"is_active"`
 	EnableGroupSync    types.Bool                     `tfsdk:"enable_group_sync"`
-	MfaSignalAttribute types.String                   `tfsdk:"mfa_signal_attribute"`
+	MfaSignalAttribute customtypes.TrimmedStringValue `tfsdk:"mfa_signal_attribute"`
 	MfaAuthnContexts   types.Set                      `tfsdk:"mfa_authn_contexts"`
 	MfaAttributeValues types.Set                      `tfsdk:"mfa_attribute_values"`
 	AcsURL             types.String                   `tfsdk:"acs_url"`
@@ -55,7 +70,7 @@ func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 		setvalidator.SizeBetween(1, 20),
 		setvalidator.ValueStringsAre(
 			stringvalidator.LengthAtMost(512),
-			stringvalidator.RegexMatches(ssoSamlNoSurroundingWhitespace, "must not be empty or start or end with whitespace"),
+			stringvalidator.RegexMatches(regexp.MustCompile(`^\S(.*\S)?$`), "must not be empty or start or end with whitespace"),
 		),
 	}
 
@@ -63,7 +78,7 @@ func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 		Description: "Manage the SAML SSO configuration of the organization. An organization has at most one SAML configuration, and it belongs to the organization of the machine identity. " +
 			"The organization needs a verified email domain before SAML can be configured. " +
 			"Only one SSO method (SAML, OIDC or LDAP) can be active at a time: setting `is_active` to `true` fails while another method is active. " +
-			"While the configuration is active, a change to `auth_provider`, `is_active`, `enable_group_sync`, `idp_entry_point`, `issuer` or `idp_cert` turns off SSO enforcement and SCIM for the organization in Infisical, and destroying an active configuration turns them off too. " +
+			"While the configuration is active, a change to `auth_provider`, `is_active`, `enable_group_sync`, `idp_entry_point`, `sp_issuer` or `idp_cert` turns off SSO enforcement and SCIM for the organization in Infisical, and destroying an active configuration turns them off too. " +
 			"A change to the MFA attributes alone keeps them on. " +
 			"Use `acs_url` and `sp_entity_id` to set up the SAML app in the identity provider. " +
 			"Only Machine Identity authentication is supported for this resource, and only for a root organization: sub-organizations cannot manage SSO.",
@@ -84,8 +99,8 @@ func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				CustomType:  customtypes.TrimmedStringType{},
 				Validators:  notBlank,
 			},
-			"issuer": schema.StringAttribute{
-				Description: "The issuer value from the identity provider's SAML app. What to enter depends on `auth_provider`. Okta: Identity Provider Issuer. Azure: Application ID. JumpCloud: IdP Entity ID. Keycloak: Client ID. Google: Entity ID. Auth0: Issuer.",
+			"sp_issuer": schema.StringAttribute{
+				Description: "The value Infisical sends as the Issuer in SAML requests to your identity provider. For Google and Keycloak, use the SP Entity ID or Client ID configured in the IdP (usually your Infisical URL). For Entra ID, use the Application ID. For Okta, Auth0 and JumpCloud, the IdP does not check this value.",
 				Required:    true,
 				CustomType:  customtypes.TrimmedStringType{},
 				Validators:  notBlank,
@@ -111,10 +126,8 @@ func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"mfa_signal_attribute": schema.StringAttribute{
 				Description: "The name of the SAML attribute in which the identity provider lists the login methods the user completed, for example an Okta attribute set to `session.amr`. When not set, Infisical reads `http://schemas.microsoft.com/claims/authnmethodsreferences` for `azure-saml` and `amr` for every other provider. Only used when the organization trusts MFA done at the identity provider.",
 				Optional:    true,
-				Validators: []validator.String{
-					stringvalidator.LengthAtMost(512),
-					stringvalidator.RegexMatches(ssoSamlNoSurroundingWhitespace, "must not be empty or start or end with whitespace"),
-				},
+				CustomType:  customtypes.TrimmedStringType{},
+				Validators:  append([]validator.String{stringvalidator.LengthAtMost(512)}, notBlank...),
 			},
 			"mfa_authn_contexts": schema.SetAttribute{
 				Description: "Extra `AuthnContextClassRef` values that Infisical treats as proof of MFA at the identity provider, on top of the standard two-factor classes. At most 20. Only used when the organization trusts MFA done at the identity provider.",
@@ -181,4 +194,284 @@ func (r *SsoSamlResource) ValidateConfig(ctx context.Context, req resource.Valid
 			fmt.Sprintf("`enable_group_sync` can only be `true` when `auth_provider` is `%s`, got `%s`.", ssoSamlGroupSyncProvider, authProvider.ValueString()),
 		)
 	}
+}
+
+func ssoSamlModelFromAPI(ctx context.Context, config infisical.SamlConfig) (SsoSamlResourceModel, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	// The schema requires at least one value, so an empty list from the API means the attribute is not set.
+	mfaAuthnContexts := types.SetNull(types.StringType)
+	if len(config.MfaAuthnContexts) > 0 {
+		var d diag.Diagnostics
+		mfaAuthnContexts, d = types.SetValueFrom(ctx, types.StringType, config.MfaAuthnContexts)
+		diags.Append(d...)
+	}
+	mfaAttributeValues := types.SetNull(types.StringType)
+	if len(config.MfaAttributeValues) > 0 {
+		var d diag.Diagnostics
+		mfaAttributeValues, d = types.SetValueFrom(ctx, types.StringType, config.MfaAttributeValues)
+		diags.Append(d...)
+	}
+
+	model := SsoSamlResourceModel{
+		ID:                 types.StringValue(config.ID),
+		AuthProvider:       types.StringValue(config.AuthProvider),
+		IdpEntryPoint:      customtypes.NewTrimmedStringValue(config.EntryPoint),
+		SpIssuer:           customtypes.NewTrimmedStringValue(config.Issuer),
+		IdpCert:            customtypes.NewTrimmedStringValue(config.Cert),
+		IsActive:           types.BoolValue(config.IsActive),
+		EnableGroupSync:    types.BoolValue(config.EnableGroupSync),
+		MfaSignalAttribute: customtypes.TrimmedStringValue{StringValue: infisicaltf.StringPointerToTypesString(config.MfaSignalAttribute)},
+		MfaAuthnContexts:   mfaAuthnContexts,
+		MfaAttributeValues: mfaAttributeValues,
+		AcsURL:             types.StringValue(config.AcsURL),
+		SpEntityID:         types.StringValue(config.SpEntityID),
+	}
+	return model, diags
+}
+
+func ssoSamlRequestFromPlan(ctx context.Context, plan SsoSamlResourceModel) (infisical.SamlConfigRequest, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	// A null set becomes a nil slice, which is sent as null and clears the stored value.
+	var mfaAuthnContexts, mfaAttributeValues []string
+	diags.Append(plan.MfaAuthnContexts.ElementsAs(ctx, &mfaAuthnContexts, false)...)
+	diags.Append(plan.MfaAttributeValues.ElementsAs(ctx, &mfaAttributeValues, false)...)
+
+	return infisical.SamlConfigRequest{
+		AuthProvider:       plan.AuthProvider.ValueString(),
+		IsActive:           plan.IsActive.ValueBool(),
+		EntryPoint:         plan.IdpEntryPoint.ValueString(),
+		Issuer:             plan.SpIssuer.ValueString(),
+		Cert:               plan.IdpCert.ValueString(),
+		EnableGroupSync:    plan.EnableGroupSync.ValueBool(),
+		MfaSignalAttribute: infisicaltf.OptionalStringPointer(plan.MfaSignalAttribute.StringValue),
+		MfaAuthnContexts:   mfaAuthnContexts,
+		MfaAttributeValues: mfaAttributeValues,
+	}, diags
+}
+
+func (r *SsoSamlResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	if !r.client.Config.IsMachineIdentityAuth {
+		resp.Diagnostics.AddError(
+			"Unable to create SAML SSO configuration",
+			"Only Machine Identity authentication is supported for this operation",
+		)
+		return
+	}
+
+	var plan SsoSamlResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	request, diags := ssoSamlRequestFromPlan(ctx, plan)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := r.client.CreateSamlConfig(request); err != nil {
+		// The API returns 409 for two reasons: a SAML config already exists, or another SSO method is active.
+		var apiErr *infisicalerrors.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
+			resp.Diagnostics.AddError(
+				"Error creating SAML SSO configuration",
+				apiErr.ErrorMessage+"\n\n"+
+					"If the organization already has a SAML configuration, import it with the organization ID: terraform import <resource address> <organization-id>. "+
+					"If another SSO method is active, deactivate it first, or set is_active = false.",
+			)
+			return
+		}
+		resp.Diagnostics.AddError(
+			"Error creating SAML SSO configuration",
+			"Couldn't create SAML SSO configuration, unexpected error: "+err.Error(),
+		)
+		return
+	}
+
+	config, err := r.client.GetSamlConfig()
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading SAML SSO configuration",
+			"Created the SAML SSO configuration, but couldn't read it back, unexpected error: "+err.Error(),
+		)
+		return
+	}
+
+	model, diags := ssoSamlModelFromAPI(ctx, config)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
+}
+
+func (r *SsoSamlResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	if !r.client.Config.IsMachineIdentityAuth {
+		resp.Diagnostics.AddError(
+			"Unable to read SAML SSO configuration",
+			"Only Machine Identity authentication is supported for this operation",
+		)
+		return
+	}
+
+	var state SsoSamlResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if state.ID.ValueString() == "" {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
+	config, err := r.client.GetSamlConfig()
+	if err != nil {
+		if err == infisical.ErrNotFound {
+			resp.State.RemoveResource(ctx)
+			return
+		}
+		resp.Diagnostics.AddError(
+			"Error reading SAML SSO configuration",
+			"Couldn't read SAML SSO configuration from Infisical, unexpected error: "+err.Error(),
+		)
+		return
+	}
+
+	if config.ID != state.ID.ValueString() {
+		resp.Diagnostics.AddError(
+			"SAML SSO configuration does not match state",
+			fmt.Sprintf("The provider credentials see SAML configuration %s in organization %s, but state holds configuration %s. "+
+				"Either the credentials belong to a different organization, or the configuration was recreated outside Terraform. "+
+				"Use the credentials of the organization that owns this resource, or run terraform state rm and import it again with the organization ID.",
+				config.ID, config.OrgID, state.ID.ValueString()),
+		)
+		return
+	}
+
+	model, diags := ssoSamlModelFromAPI(ctx, config)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
+}
+
+func (r *SsoSamlResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	if !r.client.Config.IsMachineIdentityAuth {
+		resp.Diagnostics.AddError(
+			"Unable to update SAML SSO configuration",
+			"Only Machine Identity authentication is supported for this operation",
+		)
+		return
+	}
+
+	var plan SsoSamlResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	request, diags := ssoSamlRequestFromPlan(ctx, plan)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := r.client.UpdateSamlConfig(request); err != nil {
+		if err == infisical.ErrNotFound {
+			resp.Diagnostics.AddError(
+				"Error updating SAML SSO configuration",
+				"The SAML SSO configuration no longer exists in Infisical. Run terraform apply again to create it.",
+			)
+			return
+		}
+		resp.Diagnostics.AddError(
+			"Error updating SAML SSO configuration",
+			"Couldn't update SAML SSO configuration, unexpected error: "+err.Error(),
+		)
+		return
+	}
+
+	config, err := r.client.GetSamlConfig()
+	if err != nil {
+		resp.Diagnostics.AddError(
+			"Error reading SAML SSO configuration",
+			"Updated the SAML SSO configuration, but couldn't read it back, unexpected error: "+err.Error(),
+		)
+		return
+	}
+
+	model, diags := ssoSamlModelFromAPI(ctx, config)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
+}
+
+func (r *SsoSamlResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	if !r.client.Config.IsMachineIdentityAuth {
+		resp.Diagnostics.AddError(
+			"Unable to delete SAML SSO configuration",
+			"Only Machine Identity authentication is supported for this operation",
+		)
+		return
+	}
+
+	if err := r.client.DeleteSamlConfig(); err != nil {
+		if err == infisical.ErrNotFound {
+			return
+		}
+		resp.Diagnostics.AddError(
+			"Error deleting SAML SSO configuration",
+			"Couldn't delete SAML SSO configuration, unexpected error: "+err.Error(),
+		)
+	}
+}
+
+func (r *SsoSamlResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !r.client.Config.IsMachineIdentityAuth {
+		resp.Diagnostics.AddError(
+			"Unable to import SAML SSO configuration",
+			"Only Machine Identity authentication is supported for this operation",
+		)
+		return
+	}
+
+	if _, err := uuid.ParseUUID(req.ID); err != nil {
+		resp.Diagnostics.AddError("Invalid import ID", "Import ID must be the ID of the organization (a UUID)")
+		return
+	}
+
+	config, err := r.client.GetSamlConfig()
+	if err != nil {
+		if err == infisical.ErrNotFound {
+			resp.Diagnostics.AddError("Error importing SAML SSO configuration", "The organization has no SAML configuration")
+			return
+		}
+		resp.Diagnostics.AddError(
+			"Error importing SAML SSO configuration",
+			"Couldn't read SAML SSO configuration from Infisical, unexpected error: "+err.Error(),
+		)
+		return
+	}
+
+	if config.OrgID != req.ID {
+		resp.Diagnostics.AddError(
+			"Error importing SAML SSO configuration",
+			fmt.Sprintf("The machine identity belongs to organization %s, not %s. Use the provider credentials of a machine identity in the organization to import.", config.OrgID, req.ID),
+		)
+		return
+	}
+
+	model, diags := ssoSamlModelFromAPI(ctx, config)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
