@@ -178,7 +178,7 @@ func (p *infisicalProvider) Schema(ctx context.Context, _ provider.SchemaRequest
 							"jwt": schema.StringAttribute{
 								Optional:    true,
 								Sensitive:   true,
-								Description: "The OIDC JWT to log in with. Use this attribute when the JWT comes from a Terraform value, such as a variable or a data source. In most cases, use `token_environment_variable_name` instead. When you set `jwt`, the provider does not read the JWT from the environment. Conflicts with `token_environment_variable_name`.",
+								Description: "The OIDC JWT to log in with. Use this attribute when the JWT comes from a Terraform value, such as a variable or a data source. In most cases, use `token_environment_variable_name` instead. If you do not set `jwt`, the provider reads the JWT from the environment variable that `token_environment_variable_name` names, or from `INFISICAL_AUTH_JWT` by default. Conflicts with `token_environment_variable_name`.",
 								Validators: []validator.String{
 									stringvalidator.ConflictsWith(path.MatchRelative().AtParent().AtName("token_environment_variable_name")),
 								},
