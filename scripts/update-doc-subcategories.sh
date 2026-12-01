@@ -172,7 +172,7 @@ for file in "$DOCS_DIR/ephemeral-resources/"*.md; do
     
     case "$filename" in
         # Secrets
-        secret)
+        secret|secrets)
             update_subcategory "$file" "Secrets";;
     esac
 done

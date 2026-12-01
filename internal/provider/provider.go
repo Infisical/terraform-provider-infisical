@@ -615,5 +615,8 @@ func (p *infisicalProvider) EphemeralResources(_ context.Context) []func() ephem
 		func() ephemeral.EphemeralResource {
 			return infisicalResource.NewEphemeralSecretResource()
 		},
+		func() ephemeral.EphemeralResource {
+			return infisicalResource.NewEphemeralSecretsResource()
+		},
 	}
 }

@@ -1,0 +1,36 @@
+terraform {
+  required_providers {
+    infisical = {
+      # version = <latest version>
+      source = "infisical/infisical"
+    }
+    postgresql = {
+      source  = "cyrilgdn/postgresql"
+      version = "1.25.0"
+    }
+  }
+}
+
+provider "infisical" {
+  host = "https://app.infisical.com" # Only required if using self hosted instance of Infisical, default is https://app.infisical.com
+  auth = {
+    universal = {
+      client_id     = "<machine-identity-client-id>"
+      client_secret = "<machine-identity-client-secret>"
+    }
+  }
+}
+
+ephemeral "infisical_secrets" "postgres" {
+  env_slug        = "dev"
+  workspace_id    = "PROJECT_ID"
+  folder_path     = "/postgres"
+  include_imports = true
+}
+
+provider "postgresql" {
+  host     = data.aws_db_instance.example.address
+  port     = data.aws_db_instance.example.port
+  username = ephemeral.infisical_secrets.postgres.secrets["POSTGRES_USERNAME"].value
+  password = ephemeral.infisical_secrets.postgres.secrets["POSTGRES_PASSWORD"].value
+}

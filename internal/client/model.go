@@ -613,6 +613,35 @@ type GetRawSecretsV3Response struct {
 	Secrets []RawV3Secret `json:"secrets"`
 }
 
+type ListSecretsV4Request struct {
+	ProjectID      string
+	Environment    string
+	SecretPath     string
+	IncludeImports bool
+}
+
+type SecretV4 struct {
+	ID                string               `json:"id"`
+	Type              string               `json:"type"`
+	Version           int                  `json:"version"`
+	SecretKey         string               `json:"secretKey"`
+	SecretValue       string               `json:"secretValue"`
+	SecretValueHidden bool                 `json:"secretValueHidden"`
+	SecretMetadata    []SecretMetadataItem `json:"secretMetadata"`
+}
+
+type SecretImportV4 struct {
+	SecretPath  string     `json:"secretPath"`
+	Environment string     `json:"environment"`
+	Secrets     []SecretV4 `json:"secrets"`
+}
+
+type ListSecretsV4Response struct {
+	Secrets []SecretV4 `json:"secrets"`
+	// Ordered by import position. When two imports hold the same key, the later import wins.
+	Imports []SecretImportV4 `json:"imports"`
+}
+
 type GetSingleRawSecretByNameSecretResponse struct {
 	Secret RawV3Secret `json:"secret"`
 }
