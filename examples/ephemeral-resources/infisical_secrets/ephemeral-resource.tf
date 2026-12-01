@@ -29,8 +29,8 @@ ephemeral "infisical_secrets" "postgres" {
 }
 
 provider "postgresql" {
-  host     = data.aws_db_instance.example.address
-  port     = data.aws_db_instance.example.port
+  host     = ephemeral.infisical_secrets.postgres.secrets["POSTGRES_HOST"].value
+  port     = tonumber(ephemeral.infisical_secrets.postgres.secrets["POSTGRES_PORT"].value)
   username = ephemeral.infisical_secrets.postgres.secrets["POSTGRES_USERNAME"].value
   password = ephemeral.infisical_secrets.postgres.secrets["POSTGRES_PASSWORD"].value
 }
