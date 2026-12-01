@@ -24,11 +24,12 @@ type ephemeralSecretsResource struct {
 }
 
 type ephemeralSecretsResourceModel struct {
-	FolderPath     types.String                                   `tfsdk:"folder_path"`
-	EnvSlug        types.String                                   `tfsdk:"env_slug"`
-	WorkspaceId    types.String                                   `tfsdk:"workspace_id"`
-	IncludeImports types.Bool                                     `tfsdk:"include_imports"`
-	Secrets        map[string]ephemeralSecretsResourceSecretModel `tfsdk:"secrets"`
+	FolderPath      types.String                                   `tfsdk:"folder_path"`
+	EnvSlug         types.String                                   `tfsdk:"env_slug"`
+	WorkspaceId     types.String                                   `tfsdk:"workspace_id"`
+	IncludeImports  types.Bool                                     `tfsdk:"include_imports"`
+	ViewSecretValue types.Bool                                     `tfsdk:"view_secret_value"`
+	Secrets         map[string]ephemeralSecretsResourceSecretModel `tfsdk:"secrets"`
 }
 
 type ephemeralSecretsResourceSecretModel struct {
@@ -62,13 +63,18 @@ func (r *ephemeralSecretsResource) Schema(_ context.Context, _ ephemeral.SchemaR
 				Optional:    true,
 				Computed:    true,
 			},
+			"view_secret_value": schema.BoolAttribute{
+				Description: "Whether to return secret values. When `false`, every secret the machine identity can see is returned with a null `value`, which only needs permission to describe secrets. Defaults to `true`.",
+				Optional:    true,
+				Computed:    true,
+			},
 			"secrets": schema.MapNestedAttribute{
-				Description: "The secrets in the folder, keyed by secret name. Secrets whose value the machine identity is not allowed to read are left out.",
+				Description: "The secrets in the folder, keyed by secret name. When `view_secret_value` is `true`, secrets whose value the machine identity is not allowed to read are left out.",
 				Computed:    true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"value": schema.StringAttribute{
-							Description: "The value of the secret",
+							Description: "The value of the secret. Null when `view_secret_value` is `false`.",
 							Computed:    true,
 							Sensitive:   true,
 						},
@@ -129,12 +135,14 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 	}
 
 	includeImports := config.IncludeImports.IsNull() || config.IncludeImports.ValueBool()
+	viewSecretValue := config.ViewSecretValue.IsNull() || config.ViewSecretValue.ValueBool()
 
 	res, err := r.client.ListSecretsV4(infisical.ListSecretsV4Request{
-		ProjectID:      config.WorkspaceId.ValueString(),
-		Environment:    config.EnvSlug.ValueString(),
-		SecretPath:     config.FolderPath.ValueString(),
-		IncludeImports: includeImports,
+		ProjectID:       config.WorkspaceId.ValueString(),
+		Environment:     config.EnvSlug.ValueString(),
+		SecretPath:      config.FolderPath.ValueString(),
+		IncludeImports:  includeImports,
+		ViewSecretValue: viewSecretValue,
 	})
 	if err != nil {
 		resp.Diagnostics.AddError(
@@ -158,11 +166,16 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 			if secret.Type != "shared" {
 				continue
 			}
-			// A hidden secret still shadows the same key from lower layers, so a value the identity
-			// cannot read is never replaced by an imported one.
-			if secret.SecretValueHidden {
+			// When values were requested, a hidden one means the identity cannot read it. It still
+			// shadows the same key from lower layers, so it is never replaced by an imported value.
+			if viewSecretValue && secret.SecretValueHidden {
 				delete(secrets, secret.SecretKey)
 				continue
+			}
+
+			value := types.StringNull()
+			if viewSecretValue {
+				value = types.StringValue(secret.SecretValue)
 			}
 
 			metadata, diags := secretMetadataToMap(ctx, secret.SecretMetadata)
@@ -172,7 +185,7 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 			}
 
 			secrets[secret.SecretKey] = ephemeralSecretsResourceSecretModel{
-				Value:    types.StringValue(secret.SecretValue),
+				Value:    value,
 				Metadata: metadata,
 				Version:  types.Int64Value(int64(secret.Version)),
 			}
@@ -180,11 +193,12 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 	}
 
 	resp.Diagnostics.Append(resp.Result.Set(ctx, ephemeralSecretsResourceModel{
-		FolderPath:     config.FolderPath,
-		EnvSlug:        config.EnvSlug,
-		WorkspaceId:    config.WorkspaceId,
-		IncludeImports: types.BoolValue(includeImports),
-		Secrets:        secrets,
+		FolderPath:      config.FolderPath,
+		EnvSlug:         config.EnvSlug,
+		WorkspaceId:     config.WorkspaceId,
+		IncludeImports:  types.BoolValue(includeImports),
+		ViewSecretValue: types.BoolValue(viewSecretValue),
+		Secrets:         secrets,
 	})...)
 }
 

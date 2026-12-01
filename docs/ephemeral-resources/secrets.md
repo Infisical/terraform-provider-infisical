@@ -63,10 +63,11 @@ provider "postgresql" {
 ### Optional
 
 - `include_imports` (Boolean) Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. Defaults to `true`.
+- `view_secret_value` (Boolean) Whether to return secret values. When `false`, every secret the machine identity can see is returned with a null `value`, which only needs permission to describe secrets. Defaults to `true`.
 
 ### Read-Only
 
-- `secrets` (Attributes Map) The secrets in the folder, keyed by secret name. Secrets whose value the machine identity is not allowed to read are left out. (see [below for nested schema](#nestedatt--secrets))
+- `secrets` (Attributes Map) The secrets in the folder, keyed by secret name. When `view_secret_value` is `true`, secrets whose value the machine identity is not allowed to read are left out. (see [below for nested schema](#nestedatt--secrets))
 
 <a id="nestedatt--secrets"></a>
 ### Nested Schema for `secrets`
@@ -74,5 +75,5 @@ provider "postgresql" {
 Read-Only:
 
 - `metadata` (Map of String) Metadata associated with the secret as key-value pairs.
-- `value` (String, Sensitive) The value of the secret
+- `value` (String, Sensitive) The value of the secret. Null when `view_secret_value` is `false`.
 - `version` (Number) The version number of the secret

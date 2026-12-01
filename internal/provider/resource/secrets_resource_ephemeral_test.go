@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"testing"
 
 	infisical "terraform-provider-infisical/internal/client"
@@ -65,7 +66,8 @@ func newEphemeralSecretsTestResource(t *testing.T, backend *ephemeralSecretsFake
 	}}}
 }
 
-func openEphemeralSecrets(t *testing.T, r *ephemeralSecretsResource, includeImports *bool) (ephemeralSecretsResourceModel, *ephemeral.OpenResponse) {
+// openEphemeralSecrets opens the resource with the given optional bool attributes set; the ones left out are null.
+func openEphemeralSecrets(t *testing.T, r *ephemeralSecretsResource, options map[string]bool) (ephemeralSecretsResourceModel, *ephemeral.OpenResponse) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -79,17 +81,18 @@ func openEphemeralSecrets(t *testing.T, r *ephemeralSecretsResource, includeImpo
 		t.Fatalf("expected the schema to be an object type")
 	}
 
-	includeImportsValue := tftypes.NewValue(tftypes.Bool, nil)
-	if includeImports != nil {
-		includeImportsValue = tftypes.NewValue(tftypes.Bool, *includeImports)
+	attributes := map[string]tftypes.Value{
+		"folder_path":       tftypes.NewValue(tftypes.String, "/app"),
+		"env_slug":          tftypes.NewValue(tftypes.String, "prod"),
+		"workspace_id":      tftypes.NewValue(tftypes.String, "project-id"),
+		"include_imports":   tftypes.NewValue(tftypes.Bool, nil),
+		"view_secret_value": tftypes.NewValue(tftypes.Bool, nil),
+		"secrets":           tftypes.NewValue(objectType.AttributeTypes["secrets"], nil),
 	}
-	config := tftypes.NewValue(objectType, map[string]tftypes.Value{
-		"folder_path":     tftypes.NewValue(tftypes.String, "/app"),
-		"env_slug":        tftypes.NewValue(tftypes.String, "prod"),
-		"workspace_id":    tftypes.NewValue(tftypes.String, "project-id"),
-		"include_imports": includeImportsValue,
-		"secrets":         tftypes.NewValue(objectType.AttributeTypes["secrets"], nil),
-	})
+	for name, value := range options {
+		attributes[name] = tftypes.NewValue(tftypes.Bool, value)
+	}
+	config := tftypes.NewValue(objectType, attributes)
 
 	resp := &ephemeral.OpenResponse{Result: tfsdk.EphemeralResultData{Schema: schemaResp.Schema, Raw: config}}
 	r.Open(ctx, ephemeral.OpenRequest{Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: config}}, resp)
@@ -103,16 +106,18 @@ func openEphemeralSecrets(t *testing.T, r *ephemeralSecretsResource, includeImpo
 
 func TestEphemeralSecretsSendsListQuery(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		includeImports *bool
-		want           string
+		name                string
+		options             map[string]bool
+		wantIncludeImports  bool
+		wantViewSecretValue bool
 	}{
-		{name: "include_imports unset defaults to true", includeImports: nil, want: "true"},
-		{name: "include_imports false", includeImports: new(bool), want: "false"},
+		{name: "unset options default to true", wantIncludeImports: true, wantViewSecretValue: true},
+		{name: "include_imports false", options: map[string]bool{"include_imports": false}, wantViewSecretValue: true},
+		{name: "view_secret_value false", options: map[string]bool{"view_secret_value": false}, wantIncludeImports: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := &ephemeralSecretsFakeBackend{status: http.StatusOK, body: `{"secrets": []}`}
-			result, resp := openEphemeralSecrets(t, newEphemeralSecretsTestResource(t, backend), tc.includeImports)
+			result, resp := openEphemeralSecrets(t, newEphemeralSecretsTestResource(t, backend), tc.options)
 			if resp.Diagnostics.HasError() {
 				t.Fatalf("Open() diagnostics: %v", resp.Diagnostics)
 			}
@@ -124,8 +129,8 @@ func TestEphemeralSecretsSendsListQuery(t *testing.T) {
 				"projectId":                "project-id",
 				"environment":              "prod",
 				"secretPath":               "/app",
-				"includeImports":           tc.want,
-				"viewSecretValue":          "true",
+				"includeImports":           strconv.FormatBool(tc.wantIncludeImports),
+				"viewSecretValue":          strconv.FormatBool(tc.wantViewSecretValue),
 				"expandSecretReferences":   "true",
 				"recursive":                "false",
 				"includePersonalOverrides": "false",
@@ -140,8 +145,11 @@ func TestEphemeralSecretsSendsListQuery(t *testing.T) {
 				}
 			}
 
-			if result.IncludeImports.ValueBool() != (tc.want == "true") {
-				t.Errorf("expected include_imports to be %s in the result, got %v", tc.want, result.IncludeImports)
+			if result.IncludeImports.ValueBool() != tc.wantIncludeImports {
+				t.Errorf("expected include_imports to be %v in the result, got %v", tc.wantIncludeImports, result.IncludeImports)
+			}
+			if result.ViewSecretValue.ValueBool() != tc.wantViewSecretValue {
+				t.Errorf("expected view_secret_value to be %v in the result, got %v", tc.wantViewSecretValue, result.ViewSecretValue)
 			}
 			if len(result.Secrets) != 0 {
 				t.Errorf("expected no secrets, got %v", result.Secrets)
@@ -182,6 +190,42 @@ func TestEphemeralSecretsMergesFolderAndImports(t *testing.T) {
 	}
 	if !result.Secrets["LOG_LEVEL"].Metadata.IsNull() {
 		t.Errorf("expected LOG_LEVEL metadata to be null, got %v", result.Secrets["LOG_LEVEL"].Metadata)
+	}
+}
+
+// With viewSecretValue=false the API masks every value and sets secretValueHidden on every secret, in the
+// folder and in imports (reshapeBridgeSecret and fnSecretsV2FromImports in Infisical core).
+const ephemeralSecretsHiddenValuesTestResponse = `{
+  "secrets": [
+    {"id": "1", "type": "shared", "version": 3, "secretKey": "DB_HOST", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true},
+    {"id": "3", "type": "personal", "version": 1, "secretKey": "PERSONAL", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true}
+  ],
+  "imports": [
+    {"secretPath": "/shared", "environment": "prod", "secrets": [
+      {"id": "4", "type": "shared", "version": 1, "secretKey": "DB_HOST", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true},
+      {"id": "5", "type": "shared", "version": 2, "secretKey": "API_KEY", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true}
+    ]}
+  ]
+}`
+
+func TestEphemeralSecretsWithoutValuesKeepsEveryKey(t *testing.T) {
+	backend := &ephemeralSecretsFakeBackend{status: http.StatusOK, body: ephemeralSecretsHiddenValuesTestResponse}
+	result, resp := openEphemeralSecrets(t, newEphemeralSecretsTestResource(t, backend), map[string]bool{"view_secret_value": false})
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Open() diagnostics: %v", resp.Diagnostics)
+	}
+
+	versions := map[string]int64{}
+	for key, secret := range result.Secrets {
+		if !secret.Value.IsNull() {
+			t.Errorf("expected %s to have a null value, got %v", key, secret.Value)
+		}
+		versions[key] = secret.Version.ValueInt64()
+	}
+	gotJSON, _ := json.Marshal(versions)
+	wantJSON, _ := json.Marshal(map[string]int64{"DB_HOST": 3, "API_KEY": 2})
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("expected secret versions %s, got %s", wantJSON, gotJSON)
 	}
 }
 

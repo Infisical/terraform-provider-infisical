@@ -186,7 +186,7 @@ func (client Client) ListSecretsV4(request ListSecretsV4Request) (ListSecretsV4R
 			"environment":              request.Environment,
 			"secretPath":               request.SecretPath,
 			"includeImports":           strconv.FormatBool(request.IncludeImports),
-			"viewSecretValue":          "true",
+			"viewSecretValue":          strconv.FormatBool(request.ViewSecretValue),
 			"expandSecretReferences":   "true",
 			"recursive":                "false",
 			"includePersonalOverrides": "false",
