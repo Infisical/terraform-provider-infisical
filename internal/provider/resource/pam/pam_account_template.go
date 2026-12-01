@@ -172,7 +172,7 @@ var pamTemplateRecordingS3AttrTypes = map[string]attr.Type{
 	"key_prefix": types.StringType,
 }
 
-// The API trims prefixes, so surrounding whitespace would never converge
+// The API trims prefixes, so surrounding whitespace would never converge.
 var pamRecordingKeyPrefixValidators = []validator.String{
 	stringvalidator.LengthAtLeast(1),
 	stringvalidator.RegexMatches(regexp.MustCompile(`^\S(.*\S)?$`), "must not start or end with whitespace"),
