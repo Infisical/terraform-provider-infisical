@@ -37,10 +37,11 @@ provider "infisical" {
 }
 
 ephemeral "infisical_secrets" "postgres" {
-  env_slug        = "dev"
-  workspace_id    = "PROJECT_ID"
-  folder_path     = "/postgres"
-  include_imports = true
+  env_slug          = "dev"
+  workspace_id      = "PROJECT_ID"
+  folder_path       = "/postgres"
+  include_imports   = true
+  view_secret_value = true
 }
 
 provider "postgresql" {
