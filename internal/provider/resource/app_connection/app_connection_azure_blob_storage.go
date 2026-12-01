@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"strings"
 	infisical "terraform-provider-infisical/internal/client"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -81,6 +82,14 @@ func NewAppConnectionAzureBlobStorageResource() resource.Resource {
 		AppConnectionName: "Azure Blob Storage",
 		ResourceTypeName:  "_app_connection_azure_blob_storage",
 		AllowedMethods:    []string{AzureBlobStorageAppConnectionClientSecretMethod, AzureBlobStorageAppConnectionAccessKeyMethod},
+		// A new app registration or role assignment takes a few minutes to reach Azure Storage
+		IsRetryableError: func(err error) bool {
+			if err == nil {
+				return false
+			}
+			msg := err.Error()
+			return strings.Contains(msg, "can't get a signing key from storage account") || strings.Contains(msg, "AADSTS700016")
+		},
 		CredentialsAttributes: map[string]schema.Attribute{
 			"account_name": schema.StringAttribute{
 				Required:    true,

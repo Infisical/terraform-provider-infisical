@@ -425,7 +425,22 @@ func TestPamAccountTemplateValidateConfig(t *testing.T) {
 					}),
 				})})
 			},
-			wantError: "only reads `azure_blob`",
+			wantError: "`s3` is only used with `storage_backend = \"aws-s3\"`",
+		},
+		"azure_blob block without a storage backend": {
+			accountType: "windows",
+			settings: func(t *testing.T) types.Object {
+				return pamTemplateSettings(t, map[string]attr.Value{"recording": pamObject(t, pamTemplateRecordingAttrTypes, map[string]attr.Value{
+					"enabled":         types.BoolNull(),
+					"storage_backend": types.StringNull(),
+					"connection_id":   types.StringValue("44444444-4444-4444-4444-444444444444"),
+					"s3":              types.ObjectNull(pamTemplateRecordingS3AttrTypes),
+					"azure_blob": pamObject(t, pamTemplateRecordingAzureBlobAttrTypes, map[string]attr.Value{
+						"container": types.StringValue("pam-recordings"), "key_prefix": types.StringNull(),
+					}),
+				})})
+			},
+			wantError: "the storage backend is `postgres`",
 		},
 		"required characters longer than the password": {
 			accountType: "postgres",

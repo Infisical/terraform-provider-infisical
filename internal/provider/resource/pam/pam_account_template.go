@@ -172,6 +172,12 @@ var pamTemplateRecordingS3AttrTypes = map[string]attr.Type{
 	"key_prefix": types.StringType,
 }
 
+// The API trims prefixes, so surrounding whitespace would never converge
+var pamRecordingKeyPrefixValidators = []validator.String{
+	stringvalidator.LengthAtLeast(1),
+	stringvalidator.RegexMatches(regexp.MustCompile(`^\S(.*\S)?$`), "must not start or end with whitespace"),
+}
+
 var pamTemplateRecordingAzureBlobAttrTypes = map[string]attr.Type{
 	"container":  types.StringType,
 	"key_prefix": types.StringType,
@@ -364,7 +370,7 @@ func (r *pamAccountTemplateResource) Schema(_ context.Context, _ resource.Schema
 									"key_prefix": schema.StringAttribute{
 										Description: "An optional prefix for the recording object keys.",
 										Optional:    true,
-										Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
+										Validators:  pamRecordingKeyPrefixValidators,
 									},
 								},
 							},
@@ -383,7 +389,7 @@ func (r *pamAccountTemplateResource) Schema(_ context.Context, _ resource.Schema
 									"key_prefix": schema.StringAttribute{
 										Description: "An optional prefix for the recording blob names.",
 										Optional:    true,
-										Validators:  []validator.String{stringvalidator.LengthAtLeast(1)},
+										Validators:  pamRecordingKeyPrefixValidators,
 									},
 								},
 							},
@@ -521,13 +527,24 @@ func (r *pamAccountTemplateResource) ValidateConfig(ctx context.Context, req res
 			resp.Diagnostics.AddAttributeError(path.Root("settings").AtName("recording"), "Incomplete recording storage",
 				"Storing recordings in Azure Blob Storage needs both `connection_id` and `azure_blob`.")
 		}
-		if recording.StorageBackend.ValueString() == pamRecordingBackendAzureBlob && !recording.S3.IsNull() {
-			resp.Diagnostics.AddAttributeError(path.Root("settings").AtName("recording").AtName("s3"), "Unused recording storage block",
-				"`storage_backend = \"azure-blob\"` only reads `azure_blob`. Remove the `s3` block.")
-		}
-		if recording.StorageBackend.ValueString() == pamRecordingBackendS3 && !recording.AzureBlob.IsNull() {
-			resp.Diagnostics.AddAttributeError(path.Root("settings").AtName("recording").AtName("azure_blob"), "Unused recording storage block",
-				"`storage_backend = \"aws-s3\"` only reads `s3`. Remove the `azure_blob` block.")
+		if !recording.StorageBackend.IsUnknown() {
+			backend := recording.StorageBackend.ValueString()
+			if backend == "" {
+				backend = pamRecordingBackendPostgres
+			}
+			for _, block := range []struct {
+				name    string
+				backend string
+				value   types.Object
+			}{
+				{"s3", pamRecordingBackendS3, recording.S3},
+				{"azure_blob", pamRecordingBackendAzureBlob, recording.AzureBlob},
+			} {
+				if !block.value.IsNull() && backend != block.backend {
+					resp.Diagnostics.AddAttributeError(path.Root("settings").AtName("recording").AtName(block.name), "Unused recording storage block",
+						fmt.Sprintf("`%s` is only used with `storage_backend = \"%s\"`, but the storage backend is `%s`. Set `storage_backend` or remove the `%s` block.", block.name, block.backend, backend, block.name))
+				}
+			}
 		}
 	}
 

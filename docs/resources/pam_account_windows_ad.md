@@ -40,7 +40,7 @@ resource "infisical_pam_folder" "windows_team" {
   name = "windows-team"
 }
 
-# Windows AD sessions only launch when the template records to S3.
+# Windows AD sessions only launch when the template records to S3 or Azure Blob Storage.
 resource "infisical_pam_account_template" "windows_ad" {
   name         = "windows-ad-default"
   account_type = "windows-ad"
