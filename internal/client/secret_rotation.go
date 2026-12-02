@@ -19,6 +19,7 @@ const (
 	SecretRotationProviderAuth0ClientSecret    SecretRotationProvider = "auth0-client-secret"
 	SecretRotationProviderLiteLLMApiKey        SecretRotationProvider = "litellm-api-key"
 	SecretRotationProviderGcpServiceAccountKey SecretRotationProvider = "gcp-service-account-key"
+	SecretRotationProviderOpenRouterApiKey     SecretRotationProvider = "open-router-api-key"
 )
 
 const (
