@@ -105,6 +105,10 @@ func (client Client) DeleteSecretRotation(request DeleteSecretRotationRequest) (
 		return SecretRotation{}, errors.NewGenericRequestError(operationDeleteSecretRotation, err)
 	}
 
+	if response.StatusCode() == http.StatusNotFound {
+		return SecretRotation{}, ErrNotFound
+	}
+
 	if response.IsError() {
 		return SecretRotation{}, errors.NewAPIErrorWithResponse(operationDeleteSecretRotation, response, nil)
 	}
