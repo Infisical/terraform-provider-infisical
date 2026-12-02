@@ -563,10 +563,13 @@ func TestPamAccountPostgresDefaultSchema(t *testing.T) {
 	if diags.HasError() {
 		t.Fatal(diags)
 	}
-	connection := model.ConnectionDetails.Attributes()
-	connection["schema"] = types.StringValue("Analytics")
-	model.ConnectionDetails = types.ObjectValueMust(model.ConnectionDetails.AttributeTypes(context.Background()), connection)
-	state := createPamResource(t, r, pamAccountPlan(t, r, model, &noRotation))
+	withSchema := func(m PamAccountBaseResourceModel, schemaValue types.String) PamAccountBaseResourceModel {
+		connection := m.ConnectionDetails.Attributes()
+		connection["schema"] = schemaValue
+		m.ConnectionDetails = types.ObjectValueMust(m.ConnectionDetails.AttributeTypes(context.Background()), connection)
+		return m
+	}
+	state := createPamResource(t, r, pamAccountPlan(t, r, withSchema(model, types.StringValue("Analytics")), &noRotation))
 
 	body := backend.requestsTo("POST", "/api/v1/pam/accounts/postgres")[0]
 	if sent := jsonObject(t, body["connectionDetails"])["schema"]; sent != "Analytics" {
@@ -580,6 +583,29 @@ func TestPamAccountPostgresDefaultSchema(t *testing.T) {
 	imported, _ := pamAccountModel(t, r, importPamResource(t, r, pamResourceSchema(t, r), created.ID.ValueString()))
 	if got := stringAttribute(t, imported.ConnectionDetails.Attributes(), "schema"); got != "Analytics" {
 		t.Errorf("expected the imported schema %q, got %q", "Analytics", got)
+	}
+
+	accountPath := "/api/v1/pam/accounts/postgres/" + created.ID.ValueString()
+	state = updatePamResource(t, r, pamAccountPlan(t, r, withSchema(created, types.StringValue("reporting")), &noRotation), state)
+	changed := backend.requestsTo("PATCH", accountPath)[0]
+	if sent := jsonObject(t, changed["connectionDetails"])["schema"]; sent != "reporting" {
+		t.Errorf("expected the changed schema to be sent, got %v", sent)
+	}
+	if refreshed := readPamResource(t, r, state); !refreshed.Raw.Equal(state.Raw) {
+		t.Errorf("expected no drift after changing the schema.\ngot:  %v\nwant: %v", refreshed.Raw, state.Raw)
+	}
+
+	state = updatePamResource(t, r, pamAccountPlan(t, r, withSchema(created, types.StringNull()), &noRotation), state)
+	cleared := backend.requestsTo("PATCH", accountPath)[1]
+	if _, sent := jsonObject(t, cleared["connectionDetails"])["schema"]; sent {
+		t.Error("expected removing the schema to send connection details without it")
+	}
+	refreshed := readPamResource(t, r, state)
+	if !refreshed.Raw.Equal(state.Raw) {
+		t.Errorf("expected no drift after removing the schema.\ngot:  %v\nwant: %v", refreshed.Raw, state.Raw)
+	}
+	if after, _ := pamAccountModel(t, r, refreshed); !after.ConnectionDetails.Attributes()["schema"].IsNull() {
+		t.Errorf("expected the schema to be null after removing it, got %v", after.ConnectionDetails.Attributes()["schema"])
 	}
 
 	unset := createPamResource(t, r, newPamPostgresPlan(t, r, "db2.internal", noRotation))
