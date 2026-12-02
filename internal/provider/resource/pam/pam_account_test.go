@@ -213,6 +213,7 @@ func newPamPostgresPlan(t *testing.T, r *PamAccountBaseResource, host string, ro
 		Host:                  types.StringValue(host),
 		Port:                  types.Int64Value(5432),
 		Database:              types.StringValue("orders"),
+		Schema:                types.StringNull(),
 		SslEnabled:            types.BoolValue(true),
 		SslRejectUnauthorized: types.BoolValue(true),
 		SslCertificate:        types.StringNull(),
@@ -369,7 +370,7 @@ func TestPamAccountValidateConfig(t *testing.T) {
 
 	postgresConnection := func(t *testing.T, sslEnabled bool) types.Object {
 		return pamAccountObject(t, postgres.ConnectionDetailsAttributes, PamAccountPostgresConnectionDetailsModel{
-			Host: types.StringValue("db"), Port: types.Int64Value(5432), Database: types.StringValue("app"),
+			Host: types.StringValue("db"), Port: types.Int64Value(5432), Database: types.StringValue("app"), Schema: types.StringNull(),
 			SslEnabled: types.BoolValue(sslEnabled), SslRejectUnauthorized: types.BoolValue(true), SslCertificate: types.StringNull(),
 		})
 	}
@@ -548,5 +549,45 @@ func TestPamAccountReadDropsAnEmptyID(t *testing.T) {
 	}
 	if !readPamResource(t, r, state).Raw.IsNull() {
 		t.Error("expected an account without an ID to be dropped from state")
+	}
+}
+
+func TestPamAccountPostgresDefaultSchema(t *testing.T) {
+	backend := newFakePamBackend(t)
+	r := asPamAccountResource(t, NewPamAccountPostgresResource())
+	configurePamResource(t, r, newPamTestClient(t, backend))
+	noRotation := pamAccountRotationModel{RotationAccountID: types.StringNull()}
+
+	plan := newPamPostgresPlan(t, r, "db.internal", noRotation)
+	model, _, diags := r.getModel(context.Background(), tfsdk.State(plan))
+	if diags.HasError() {
+		t.Fatal(diags)
+	}
+	connection := model.ConnectionDetails.Attributes()
+	connection["schema"] = types.StringValue("Analytics")
+	model.ConnectionDetails = types.ObjectValueMust(model.ConnectionDetails.AttributeTypes(context.Background()), connection)
+	state := createPamResource(t, r, pamAccountPlan(t, r, model, &noRotation))
+
+	body := backend.requestsTo("POST", "/api/v1/pam/accounts/postgres")[0]
+	if sent := jsonObject(t, body["connectionDetails"])["schema"]; sent != "Analytics" {
+		t.Errorf("expected the schema to be sent exactly as configured, got %v", sent)
+	}
+	if refreshed := readPamResource(t, r, state); !refreshed.Raw.Equal(state.Raw) {
+		t.Errorf("expected no drift after a refresh.\ngot:  %v\nwant: %v", refreshed.Raw, state.Raw)
+	}
+
+	created, _ := pamAccountModel(t, r, state)
+	imported, _ := pamAccountModel(t, r, importPamResource(t, r, pamResourceSchema(t, r), created.ID.ValueString()))
+	if got := stringAttribute(t, imported.ConnectionDetails.Attributes(), "schema"); got != "Analytics" {
+		t.Errorf("expected the imported schema %q, got %q", "Analytics", got)
+	}
+
+	unset := createPamResource(t, r, newPamPostgresPlan(t, r, "db2.internal", noRotation))
+	second := backend.requestsTo("POST", "/api/v1/pam/accounts/postgres")[1]
+	if _, sent := jsonObject(t, second["connectionDetails"])["schema"]; sent {
+		t.Error("expected no schema to be sent when it is unset")
+	}
+	if refreshed := readPamResource(t, r, unset); !refreshed.Raw.Equal(unset.Raw) {
+		t.Errorf("expected no drift for an account without a schema.\ngot:  %v\nwant: %v", refreshed.Raw, unset.Raw)
 	}
 }

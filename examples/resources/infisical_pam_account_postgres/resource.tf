@@ -83,6 +83,8 @@ resource "infisical_pam_account_postgres" "rds" {
   connection_details = {
     host     = "reporting.abc123.us-east-1.rds.amazonaws.com"
     database = "reporting"
+    # Browser sessions open in this schema instead of public
+    schema = "analytics"
   }
 
   credentials = {
