@@ -26,6 +26,7 @@ type PamAccountPostgresConnectionDetailsModel struct {
 	Host                  types.String `tfsdk:"host"`
 	Port                  types.Int64  `tfsdk:"port"`
 	Database              types.String `tfsdk:"database"`
+	Schema                types.String `tfsdk:"schema"`
 	SslEnabled            types.Bool   `tfsdk:"ssl_enabled"`
 	SslRejectUnauthorized types.Bool   `tfsdk:"ssl_reject_unauthorized"`
 	SslCertificate        types.String `tfsdk:"ssl_certificate"`
@@ -62,6 +63,11 @@ func NewPamAccountPostgresResource() resource.Resource {
 				Description: "The name of the database to connect to.",
 				Required:    true,
 				Validators:  []validator.String{stringvalidator.LengthBetween(1, 255)},
+			},
+			"schema": schema.StringAttribute{
+				Description: "The default schema. Browser sessions open in it and put it first in their search path. Enter it exactly as named, since schema names are case-sensitive. Leave unset to open `public`.",
+				Optional:    true,
+				Validators:  []validator.String{stringvalidator.LengthBetween(1, 63)},
 			},
 			"ssl_enabled": schema.BoolAttribute{
 				Description: "Whether to connect over TLS. Must be true for the `aws-iam` auth method. Defaults to true.",
@@ -122,6 +128,7 @@ func NewPamAccountPostgresResource() resource.Resource {
 				"sslEnabled":            model.SslEnabled.ValueBool(),
 				"sslRejectUnauthorized": model.SslRejectUnauthorized.ValueBool(),
 			}
+			setString(values, "schema", model.Schema)
 			setString(values, "sslCertificate", model.SslCertificate)
 			return values, diags
 		},
@@ -131,6 +138,7 @@ func NewPamAccountPostgresResource() resource.Resource {
 				Host:                  apiString(connectionDetails, "host"),
 				Port:                  apiInt64(connectionDetails, "port"),
 				Database:              apiString(connectionDetails, "database"),
+				Schema:                apiString(connectionDetails, "schema"),
 				SslEnabled:            apiBool(connectionDetails, "sslEnabled"),
 				SslRejectUnauthorized: apiBool(connectionDetails, "sslRejectUnauthorized"),
 				SslCertificate:        apiString(connectionDetails, "sslCertificate"),

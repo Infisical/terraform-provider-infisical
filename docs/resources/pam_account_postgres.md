@@ -98,6 +98,8 @@ resource "infisical_pam_account_postgres" "rds" {
   connection_details = {
     host     = "reporting.abc123.us-east-1.rds.amazonaws.com"
     database = "reporting"
+    # Browser sessions open in this schema instead of public
+    schema = "analytics"
   }
 
   credentials = {
@@ -152,6 +154,7 @@ Required:
 Optional:
 
 - `port` (Number) The port of the database server. Defaults to 5432.
+- `schema` (String) The default schema. Browser sessions open in it and put it first in their search path. Enter it exactly as named, since schema names are case-sensitive. Leave unset to open `public`.
 - `ssl_certificate` (String) The PEM-encoded CA certificate to verify the server with.
 - `ssl_enabled` (Boolean) Whether to connect over TLS. Must be true for the `aws-iam` auth method. Defaults to true.
 - `ssl_reject_unauthorized` (Boolean) Whether to reject a server certificate that isn't trusted. Defaults to true.
