@@ -82,7 +82,10 @@ func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"Only one SSO method (SAML, OIDC or LDAP) can be active at a time: setting `is_active` to `true` fails while another method is active. " +
 			"While the configuration is active, a change to `auth_provider`, `is_active`, `enable_group_sync`, `idp_entry_point`, `sp_issuer` or `idp_cert` turns off SSO enforcement and SCIM for the organization in Infisical, and destroying an active configuration turns them off too. " +
 			"A change to the MFA attributes alone keeps them on. " +
-			"Use `acs_url` and `sp_entity_id` to set up the SAML app in the identity provider. " +
+			"The SAML app in the identity provider and this resource each need a value from the other: this resource needs the sign-on URL, issuer and certificate of the SAML app, and the SAML app needs `acs_url`, which exists only after this resource is created. " +
+			"So set them up in three steps. First, create the SAML app in the identity provider with your Infisical URL as the entity ID (the value of `sp_entity_id`, known in advance) and a placeholder ACS URL such as `https://app.infisical.com/api/v1/sso/saml2/placeholder`. " +
+			"Second, create this resource with the values of that SAML app. " +
+			"Third, replace the placeholder in the SAML app with `acs_url`. Users can log in with SAML only after the third step. " +
 			"Only Machine Identity authentication is supported for this resource, and only for a root organization: sub-organizations cannot manage SSO.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -149,13 +152,14 @@ func (r *SsoSamlResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			},
 			"acs_url": schema.StringAttribute{
 				Description: "The Assertion Consumer Service (ACS) URL: the Infisical address that receives the signed SAML response after a user logs in at the identity provider, in the form `<site-url>/api/v1/sso/saml2/<id>`. " +
-					"Copy it into the identity provider's SAML app, where it is called Single Sign-On URL (Okta), Reply URL (Azure), ACS URL (JumpCloud, Google), Valid Redirect URI (Keycloak) or Application Callback URL (Auth0).",
+					"It contains the ID of the SAML configuration, so it is known only after this resource is created, and it stays the same until the resource is destroyed. " +
+					"Create the identity provider's SAML app with a placeholder first, then replace the placeholder with this value. In the SAML app it is called Single Sign-On URL (Okta), Reply URL (Azure), ACS URL (JumpCloud, Google), Valid Redirect URI (Keycloak) or Application Callback URL (Auth0).",
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"sp_entity_id": schema.StringAttribute{
 				Description: "The service provider (SP) entity ID: the name that identifies Infisical to the identity provider, which is the Infisical site URL, for example `https://app.infisical.com`. " +
-					"Copy it into the identity provider's SAML app, where it is called Audience URI (Okta), Identifier (Azure), SP Entity ID (JumpCloud), Client ID (Keycloak), Entity ID (Google) or Audience (Auth0).",
+					"It does not depend on this resource, so you can enter your Infisical URL in the identity provider's SAML app before the resource exists. In the SAML app it is called Audience URI (Okta), Identifier (Azure), SP Entity ID (JumpCloud), Client ID (Keycloak), Entity ID (Google) or Audience (Auth0).",
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
