@@ -38,6 +38,12 @@ resource "infisical_sso_ldap" "example" {
 
   ca_certificate = file("${path.module}/ldap-ca.pem")
   is_active      = true
+
+  # Destroying this resource deletes the LDAP configuration, and users can no longer log in with LDAP.
+  # prevent_destroy makes Terraform reject every plan that would destroy it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # Mutual TLS: Infisical presents a client certificate to the directory.
@@ -57,4 +63,10 @@ resource "infisical_sso_ldap" "example" {
 #   # Increment client_private_key_wo_version when the key changes.
 #   client_private_key_wo         = file("${path.module}/ldap-client.key")
 #   client_private_key_wo_version = 1
+#
+#   # Destroying this resource deletes the LDAP configuration, and users can no longer log in with LDAP.
+#   # prevent_destroy makes Terraform reject every plan that would destroy it.
+#   lifecycle {
+#     prevent_destroy = true
+#   }
 # }

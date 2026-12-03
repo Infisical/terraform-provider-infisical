@@ -54,6 +54,12 @@ resource "infisical_sso_saml" "okta" {
   sp_issuer       = "http://www.okta.com/<app-id>"
   idp_cert        = file("${path.module}/okta-signing-cert.pem")
   is_active       = true
+
+  # Destroying this resource deletes the SAML configuration, and users can no longer log in with SAML.
+  # prevent_destroy makes Terraform reject every plan that would destroy it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # Step 3: enter this value in the SAML app in place of the placeholder ACS URL.
@@ -77,6 +83,12 @@ resource "infisical_sso_saml" "google" {
   enable_group_sync = true
 
   mfa_authn_contexts = ["urn:oasis:names:tc:SAML:2.0:ac:classes:MobileTwoFactorContract"]
+
+  # Destroying this resource deletes the SAML configuration, and users can no longer log in with SAML.
+  # prevent_destroy makes Terraform reject every plan that would destroy it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 ```
 
