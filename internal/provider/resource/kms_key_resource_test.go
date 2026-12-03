@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -413,5 +414,41 @@ func assertKMSKeyAttribute(t *testing.T, state tfsdk.State, name string, want ty
 	}
 	if !got.Equal(want) {
 		t.Errorf("%s = %v, want %v", name, got, want)
+	}
+}
+
+func TestKMSKeyEncryptionAlgorithmValidation(t *testing.T) {
+	ctx := context.Background()
+	attribute, ok := kmsKeyTestSchema(t).Attributes["encryption_algorithm"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("encryption_algorithm must be a string attribute")
+	}
+
+	tests := []struct {
+		value     string
+		wantError bool
+	}{
+		{value: ENCRYPTION_ALGORITHM_AES_256_GCM},
+		{value: ENCRYPTION_ALGORITHM_AES_128_GCM},
+		{value: ENCRYPTION_ALGORITHM_RSA_2048},
+		{value: ENCRYPTION_ALGORITHM_RSA_4096},
+		{value: ENCRYPTION_ALGORITHM_ECC_NIST_P256},
+		{value: "RSA_1024", wantError: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			var resp validator.StringResponse
+			for _, v := range attribute.Validators {
+				v.ValidateString(ctx, validator.StringRequest{
+					Path:        path.Root("encryption_algorithm"),
+					ConfigValue: types.StringValue(tt.value),
+				}, &resp)
+			}
+
+			if resp.Diagnostics.HasError() != tt.wantError {
+				t.Fatalf("validating %q: got error %v, want error %v (%v)", tt.value, resp.Diagnostics.HasError(), tt.wantError, resp.Diagnostics)
+			}
+		})
 	}
 }
