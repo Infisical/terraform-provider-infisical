@@ -172,8 +172,8 @@ func (client Client) GetSecretsRawV3(request GetRawSecretsV3Request) (GetRawSecr
 	return secretsResponse, nil
 }
 
-// ListSecretsV4 lists the shared secrets of one folder, with secret references expanded. It never
-// includes personal secrets and never reads sub-folders.
+// ListSecretsV4 lists the shared secrets of one folder. It never includes personal secrets and never
+// reads sub-folders.
 func (client Client) ListSecretsV4(request ListSecretsV4Request) (ListSecretsV4Response, error) {
 	var secretsResponse ListSecretsV4Response
 
@@ -187,7 +187,7 @@ func (client Client) ListSecretsV4(request ListSecretsV4Request) (ListSecretsV4R
 			"secretPath":               request.SecretPath,
 			"includeImports":           strconv.FormatBool(request.IncludeImports),
 			"viewSecretValue":          strconv.FormatBool(request.ViewSecretValue),
-			"expandSecretReferences":   "true",
+			"expandSecretReferences":   strconv.FormatBool(request.ExpandSecretReferences),
 			"recursive":                "false",
 			"includePersonalOverrides": "false",
 		}).

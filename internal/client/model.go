@@ -614,11 +614,12 @@ type GetRawSecretsV3Response struct {
 }
 
 type ListSecretsV4Request struct {
-	ProjectID       string
-	Environment     string
-	SecretPath      string
-	IncludeImports  bool
-	ViewSecretValue bool
+	ProjectID              string
+	Environment            string
+	SecretPath             string
+	IncludeImports         bool
+	ViewSecretValue        bool
+	ExpandSecretReferences bool
 }
 
 type SecretV4 struct {

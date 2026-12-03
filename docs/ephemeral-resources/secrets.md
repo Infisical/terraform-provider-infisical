@@ -37,9 +37,9 @@ provider "infisical" {
 }
 
 ephemeral "infisical_secrets" "postgres" {
-  env_slug          = "dev"
-  workspace_id      = "PROJECT_ID"
-  folder_path       = "/postgres"
+  project_id        = "<project-id>"
+  environment       = "dev"
+  secret_path       = "/postgres"
   include_imports   = true
   view_secret_value = true
 }
@@ -57,13 +57,14 @@ provider "postgresql" {
 
 ### Required
 
-- `env_slug` (String) The environment slug of the secrets to fetch
-- `folder_path` (String) The path to the folder to read secrets from
-- `workspace_id` (String) The Infisical project ID
+- `environment` (String) The slug of the environment to read secrets from
+- `project_id` (String) The ID of the Infisical project
+- `secret_path` (String) The path of the folder to read secrets from
 
 ### Optional
 
-- `include_imports` (Boolean) Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. Defaults to `true`.
+- `expand_secret_references` (Boolean) Whether to replace secret references such as `${DB_HOST}` with the values they point to. When `true` and a secret in the folder references a secret the machine identity can't read, the whole read fails. Set it to `false` to get values with references as written. Defaults to `true`.
+- `include_imports` (Boolean) Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. When `view_secret_value` is also `true` and the machine identity can't read the value that wins for a key, the read fails. Defaults to `true`.
 - `view_secret_value` (Boolean) Whether to return secret values. When `false`, every secret the machine identity can see is returned with a null `value`, which only needs permission to describe secrets. Defaults to `true`.
 
 ### Read-Only

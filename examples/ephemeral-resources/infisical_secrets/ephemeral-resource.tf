@@ -22,9 +22,9 @@ provider "infisical" {
 }
 
 ephemeral "infisical_secrets" "postgres" {
-  env_slug          = "dev"
-  workspace_id      = "PROJECT_ID"
-  folder_path       = "/postgres"
+  project_id        = "<project-id>"
+  environment       = "dev"
+  secret_path       = "/postgres"
   include_imports   = true
   view_secret_value = true
 }

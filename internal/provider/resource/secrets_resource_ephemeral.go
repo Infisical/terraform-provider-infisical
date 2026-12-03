@@ -3,6 +3,8 @@ package resource
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	infisical "terraform-provider-infisical/internal/client"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -24,12 +26,13 @@ type ephemeralSecretsResource struct {
 }
 
 type ephemeralSecretsResourceModel struct {
-	FolderPath      types.String                                   `tfsdk:"folder_path"`
-	EnvSlug         types.String                                   `tfsdk:"env_slug"`
-	WorkspaceId     types.String                                   `tfsdk:"workspace_id"`
-	IncludeImports  types.Bool                                     `tfsdk:"include_imports"`
-	ViewSecretValue types.Bool                                     `tfsdk:"view_secret_value"`
-	Secrets         map[string]ephemeralSecretsResourceSecretModel `tfsdk:"secrets"`
+	SecretPath             types.String                                   `tfsdk:"secret_path"`
+	Environment            types.String                                   `tfsdk:"environment"`
+	ProjectID              types.String                                   `tfsdk:"project_id"`
+	IncludeImports         types.Bool                                     `tfsdk:"include_imports"`
+	ViewSecretValue        types.Bool                                     `tfsdk:"view_secret_value"`
+	ExpandSecretReferences types.Bool                                     `tfsdk:"expand_secret_references"`
+	Secrets                map[string]ephemeralSecretsResourceSecretModel `tfsdk:"secrets"`
 }
 
 type ephemeralSecretsResourceSecretModel struct {
@@ -46,25 +49,30 @@ func (r *ephemeralSecretsResource) Schema(_ context.Context, _ ephemeral.SchemaR
 	resp.Schema = schema.Schema{
 		Description: "Read all shared secrets in a folder from Infisical without storing them in state. Secrets in sub-folders and personal secrets are not included.",
 		Attributes: map[string]schema.Attribute{
-			"folder_path": schema.StringAttribute{
-				Description: "The path to the folder to read secrets from",
+			"secret_path": schema.StringAttribute{
+				Description: "The path of the folder to read secrets from",
 				Required:    true,
 			},
-			"env_slug": schema.StringAttribute{
-				Description: "The environment slug of the secrets to fetch",
+			"environment": schema.StringAttribute{
+				Description: "The slug of the environment to read secrets from",
 				Required:    true,
 			},
-			"workspace_id": schema.StringAttribute{
-				Description: "The Infisical project ID",
+			"project_id": schema.StringAttribute{
+				Description: "The ID of the Infisical project",
 				Required:    true,
 			},
 			"include_imports": schema.BoolAttribute{
-				Description: "Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. Defaults to `true`.",
+				Description: "Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. When `view_secret_value` is also `true` and the machine identity can't read the value that wins for a key, the read fails. Defaults to `true`.",
 				Optional:    true,
 				Computed:    true,
 			},
 			"view_secret_value": schema.BoolAttribute{
 				Description: "Whether to return secret values. When `false`, every secret the machine identity can see is returned with a null `value`, which only needs permission to describe secrets. Defaults to `true`.",
+				Optional:    true,
+				Computed:    true,
+			},
+			"expand_secret_references": schema.BoolAttribute{
+				Description: "Whether to replace secret references such as `${DB_HOST}` with the values they point to. When `true` and a secret in the folder references a secret the machine identity can't read, the whole read fails. Set it to `false` to get values with references as written. Defaults to `true`.",
 				Optional:    true,
 				Computed:    true,
 			},
@@ -137,63 +145,109 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 
 	includeImports := config.IncludeImports.IsNull() || config.IncludeImports.ValueBool()
 	viewSecretValue := config.ViewSecretValue.IsNull() || config.ViewSecretValue.ValueBool()
+	expandSecretReferences := config.ExpandSecretReferences.IsNull() || config.ExpandSecretReferences.ValueBool()
 
-	res, err := r.client.ListSecretsV4(infisical.ListSecretsV4Request{
-		ProjectID:       config.WorkspaceId.ValueString(),
-		Environment:     config.EnvSlug.ValueString(),
-		SecretPath:      config.FolderPath.ValueString(),
-		IncludeImports:  includeImports,
-		ViewSecretValue: viewSecretValue,
-	})
+	request := infisical.ListSecretsV4Request{
+		ProjectID:              config.ProjectID.ValueString(),
+		Environment:            config.Environment.ValueString(),
+		SecretPath:             config.SecretPath.ValueString(),
+		IncludeImports:         includeImports,
+		ViewSecretValue:        viewSecretValue,
+		ExpandSecretReferences: expandSecretReferences,
+	}
+	res, err := r.client.ListSecretsV4(request)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error Reading Infisical secrets",
-			"Could not read Infisical secrets in folder "+config.FolderPath.ValueString()+": "+err.Error(),
+			"Could not read Infisical secrets in folder "+config.SecretPath.ValueString()+": "+err.Error(),
 		)
 		return
 	}
 
-	// Layers go from lowest to highest precedence: imports in list order, then the folder itself. This
-	// matches how the API resolves a single secret with includeImports.
-	layers := make([][]infisical.SecretV4, 0, len(res.Imports)+1)
-	for _, secretImport := range res.Imports {
-		layers = append(layers, secretImport.Secrets)
+	// When values are requested, the API drops imported secrets whose value the identity can't read, so a
+	// lower import's value would take their place. Listing without values shows which layer Infisical
+	// resolves each key to, and any key whose winner was dropped fails the read instead.
+	if viewSecretValue && len(res.Imports) > 0 {
+		request.ViewSecretValue = false
+		described, err := r.client.ListSecretsV4(request)
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Error Reading Infisical secrets",
+				"Could not read Infisical secrets in folder "+config.SecretPath.ValueString()+": "+err.Error(),
+			)
+			return
+		}
+
+		readable := winningSecrets(res)
+		var unreadable []string
+		for key, owner := range winningSecrets(described) {
+			if readable[key].layer != owner.layer {
+				unreadable = append(unreadable, key)
+			}
+		}
+		if len(unreadable) > 0 {
+			sort.Strings(unreadable)
+			resp.Diagnostics.AddError(
+				"Error Reading Infisical secrets",
+				"The machine identity can't read the value of these imported secrets: "+strings.Join(unreadable, ", ")+
+					". Grant it permission to read their values, or set include_imports to false.",
+			)
+			return
+		}
 	}
-	layers = append(layers, res.Secrets)
 
 	secrets := make(map[string]ephemeralSecretsResourceSecretModel)
-	for _, layer := range layers {
-		for _, secret := range layer {
-			if secret.Type != "shared" {
-				continue
-			}
-			value := types.StringNull()
-			if viewSecretValue {
-				value = types.StringValue(secret.SecretValue)
-			}
+	for key, winner := range winningSecrets(res) {
+		value := types.StringNull()
+		if viewSecretValue {
+			value = types.StringValue(winner.secret.SecretValue)
+		}
 
-			metadata, diags := secretMetadataToMap(ctx, secret.SecretMetadata)
-			resp.Diagnostics.Append(diags...)
-			if resp.Diagnostics.HasError() {
-				return
-			}
+		metadata, diags := secretMetadataToMap(ctx, winner.secret.SecretMetadata)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 
-			secrets[secret.SecretKey] = ephemeralSecretsResourceSecretModel{
-				Value:    value,
-				Metadata: metadata,
-				Version:  types.Int64Value(int64(secret.Version)),
-			}
+		secrets[key] = ephemeralSecretsResourceSecretModel{
+			Value:    value,
+			Metadata: metadata,
+			Version:  types.Int64Value(int64(winner.secret.Version)),
 		}
 	}
 
 	resp.Diagnostics.Append(resp.Result.Set(ctx, ephemeralSecretsResourceModel{
-		FolderPath:      config.FolderPath,
-		EnvSlug:         config.EnvSlug,
-		WorkspaceId:     config.WorkspaceId,
-		IncludeImports:  types.BoolValue(includeImports),
-		ViewSecretValue: types.BoolValue(viewSecretValue),
-		Secrets:         secrets,
+		SecretPath:             config.SecretPath,
+		Environment:            config.Environment,
+		ProjectID:              config.ProjectID,
+		IncludeImports:         types.BoolValue(includeImports),
+		ViewSecretValue:        types.BoolValue(viewSecretValue),
+		ExpandSecretReferences: types.BoolValue(expandSecretReferences),
+		Secrets:                secrets,
 	})...)
+}
+
+type winningSecret struct {
+	layer  string
+	secret infisical.SecretV4
+}
+
+// winningSecrets resolves each shared key to the secret Infisical uses for it: imports in list order with
+// later imports winning, then the folder itself, the same order the API uses for a single secret.
+func winningSecrets(res infisical.ListSecretsV4Response) map[string]winningSecret {
+	winners := make(map[string]winningSecret)
+	add := func(layer string, secrets []infisical.SecretV4) {
+		for _, secret := range secrets {
+			if secret.Type == "shared" {
+				winners[secret.SecretKey] = winningSecret{layer: layer, secret: secret}
+			}
+		}
+	}
+	for _, secretImport := range res.Imports {
+		add("import "+secretImport.Environment+":"+secretImport.SecretPath, secretImport.Secrets)
+	}
+	add("folder", res.Secrets)
+	return winners
 }
 
 func secretMetadataToMap(ctx context.Context, items []infisical.SecretMetadataItem) (types.Map, diag.Diagnostics) {
