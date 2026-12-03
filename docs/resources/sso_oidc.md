@@ -66,6 +66,12 @@ resource "infisical_sso_oidc" "example" {
 
   # Configure OIDC after the domain is verified.
   depends_on = [infisical_email_domain_verification.example]
+
+  # Destroying this resource deletes the OIDC configuration, and users can no longer log in with OIDC.
+  # prevent_destroy makes Terraform reject every plan that would destroy it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # An identity provider without a discovery endpoint.
@@ -82,6 +88,12 @@ resource "infisical_sso_oidc" "example" {
 #   is_active     = true
 #
 #   depends_on = [infisical_email_domain_verification.example]
+#
+#   # Destroying this resource deletes the OIDC configuration, and users can no longer log in with OIDC.
+#   # prevent_destroy makes Terraform reject every plan that would destroy it.
+#   lifecycle {
+#     prevent_destroy = true
+#   }
 # }
 ```
 
