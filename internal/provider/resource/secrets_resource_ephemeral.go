@@ -69,7 +69,7 @@ func (r *ephemeralSecretsResource) Schema(_ context.Context, _ ephemeral.SchemaR
 				Computed:    true,
 			},
 			"secrets": schema.MapNestedAttribute{
-				Description: "The secrets in the folder, keyed by secret name. When `view_secret_value` is `true`, secrets whose value the machine identity is not allowed to read are left out.",
+				Description: "The secrets in the folder, keyed by secret name. When `view_secret_value` is `true` and the machine identity can't read the value of a secret in the folder, the whole read fails.",
 				Computed:    true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
@@ -80,8 +80,9 @@ func (r *ephemeralSecretsResource) Schema(_ context.Context, _ ephemeral.SchemaR
 						},
 						"metadata": schema.MapAttribute{
 							ElementType: types.StringType,
-							Description: "Metadata associated with the secret as key-value pairs.",
+							Description: "Metadata associated with the secret as key-value pairs. Encrypted metadata values are returned decrypted.",
 							Computed:    true,
+							Sensitive:   true,
 						},
 						"version": schema.Int64Attribute{
 							Description: "The version number of the secret",
@@ -166,13 +167,6 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 			if secret.Type != "shared" {
 				continue
 			}
-			// When values were requested, a hidden one means the identity cannot read it. It still
-			// shadows the same key from lower layers, so it is never replaced by an imported value.
-			if viewSecretValue && secret.SecretValueHidden {
-				delete(secrets, secret.SecretKey)
-				continue
-			}
-
 			value := types.StringNull()
 			if viewSecretValue {
 				value = types.StringValue(secret.SecretValue)

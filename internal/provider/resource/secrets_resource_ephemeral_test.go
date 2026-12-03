@@ -25,14 +25,12 @@ const ephemeralSecretsTestResponse = `{
   "secrets": [
     {"id": "1", "type": "shared", "version": 3, "secretKey": "DB_HOST", "secretValue": "folder-host", "secretValueHidden": false,
      "secretMetadata": [{"key": "owner", "value": "platform", "isEncrypted": false}]},
-    {"id": "2", "type": "shared", "version": 1, "secretKey": "RESTRICTED", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true},
     {"id": "3", "type": "personal", "version": 1, "secretKey": "PERSONAL", "secretValue": "mine", "secretValueHidden": false}
   ],
   "imports": [
     {"secretPath": "/shared", "environment": "prod", "secrets": [
       {"id": "4", "type": "shared", "version": 1, "secretKey": "DB_HOST", "secretValue": "first-import-host", "secretValueHidden": false},
-      {"id": "5", "type": "shared", "version": 1, "secretKey": "API_KEY", "secretValue": "first-import-key", "secretValueHidden": false},
-      {"id": "6", "type": "shared", "version": 1, "secretKey": "RESTRICTED", "secretValue": "imported-restricted", "secretValueHidden": false}
+      {"id": "5", "type": "shared", "version": 1, "secretKey": "API_KEY", "secretValue": "first-import-key", "secretValueHidden": false}
     ]},
     {"secretPath": "/common", "environment": "prod", "secrets": [
       {"id": "7", "type": "shared", "version": 2, "secretKey": "API_KEY", "secretValue": "second-import-key", "secretValueHidden": false},

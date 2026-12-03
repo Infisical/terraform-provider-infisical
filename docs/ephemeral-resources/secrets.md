@@ -68,13 +68,13 @@ provider "postgresql" {
 
 ### Read-Only
 
-- `secrets` (Attributes Map) The secrets in the folder, keyed by secret name. When `view_secret_value` is `true`, secrets whose value the machine identity is not allowed to read are left out. (see [below for nested schema](#nestedatt--secrets))
+- `secrets` (Attributes Map) The secrets in the folder, keyed by secret name. When `view_secret_value` is `true` and the machine identity can't read the value of a secret in the folder, the whole read fails. (see [below for nested schema](#nestedatt--secrets))
 
 <a id="nestedatt--secrets"></a>
 ### Nested Schema for `secrets`
 
 Read-Only:
 
-- `metadata` (Map of String) Metadata associated with the secret as key-value pairs.
+- `metadata` (Map of String, Sensitive) Metadata associated with the secret as key-value pairs. Encrypted metadata values are returned decrypted.
 - `value` (String, Sensitive) The value of the secret. Null when `view_secret_value` is `false`.
 - `version` (Number) The version number of the secret
