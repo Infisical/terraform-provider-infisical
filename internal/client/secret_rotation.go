@@ -19,6 +19,7 @@ const (
 	SecretRotationProviderAuth0ClientSecret    SecretRotationProvider = "auth0-client-secret"
 	SecretRotationProviderLiteLLMApiKey        SecretRotationProvider = "litellm-api-key"
 	SecretRotationProviderGcpServiceAccountKey SecretRotationProvider = "gcp-service-account-key"
+	SecretRotationProviderOpenRouterApiKey     SecretRotationProvider = "open-router-api-key"
 )
 
 const (
@@ -103,6 +104,10 @@ func (client Client) DeleteSecretRotation(request DeleteSecretRotationRequest) (
 
 	if err != nil {
 		return SecretRotation{}, errors.NewGenericRequestError(operationDeleteSecretRotation, err)
+	}
+
+	if response.StatusCode() == http.StatusNotFound {
+		return SecretRotation{}, ErrNotFound
 	}
 
 	if response.IsError() {

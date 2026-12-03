@@ -294,6 +294,11 @@ func (r *SecretRotationBaseResource) Read(ctx context.Context, req resource.Read
 		return
 	}
 
+	if state.ID.ValueString() == "" {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
 	secretRotation, err := r.client.GetSecretRotationById(infisical.GetSecretRotationByIdRequest{
 		Provider: r.Provider,
 		ID:       state.ID.ValueString(),
@@ -470,6 +475,9 @@ func (r *SecretRotationBaseResource) Delete(ctx context.Context, req resource.De
 	})
 
 	if err != nil {
+		if err == infisical.ErrNotFound {
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Error deleting secret rotation",
 			"Couldn't delete secret rotation from Infisical, unexpected error: "+err.Error(),

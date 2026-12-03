@@ -38,6 +38,7 @@ func TestEveryAppConnectionOverwritesCredentialsWithSchemaShape(t *testing.T) {
 		"palo_alto_networks": NewAppConnectionPaloAltoNetworksResource, "ssh": NewAppConnectionSshResource,
 		"winrm": NewAppConnectionWinRMResource, "adcs": NewAppConnectionADCSResource,
 		"spacelift": NewAppConnectionSpaceliftResource, "litellm": NewAppConnectionLiteLLMResource,
+		"open_router": NewAppConnectionOpenRouterResource,
 	}
 
 	for name, constructor := range constructors {
