@@ -123,7 +123,7 @@ func (r *kmsKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				},
 			},
 			"encryption_algorithm": schema.StringAttribute{
-				Description: "The encryption algorithm for the key. Options: " + strings.Join(SUPPORTED_ENCRYPTION_ALGORITHMS, ", ") + ". Defaults to '" + ENCRYPTION_ALGORITHM_AES_256_GCM + "'. " + ENCRYPTION_ALGORITHM_RSA_2048 + " needs Infisical vX.Y.Z or later.",
+				Description: "The encryption algorithm for the key. Options: " + strings.Join(SUPPORTED_ENCRYPTION_ALGORITHMS, ", ") + ". Defaults to '" + ENCRYPTION_ALGORITHM_AES_256_GCM + "'. " + ENCRYPTION_ALGORITHM_RSA_2048 + " needs an Infisical version later than v0.167.22.",
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(ENCRYPTION_ALGORITHM_AES_256_GCM),
