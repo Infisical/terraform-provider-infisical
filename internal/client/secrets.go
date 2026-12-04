@@ -23,6 +23,7 @@ const (
 	operationDeleteRawSecretV3          = "CallDeleteRawSecretV3"
 	operationUpdateRawSecretV3          = "CallUpdateRawSecretV3"
 	operationGetSingleRawSecretByNameV3 = "CallGetSingleRawSecretByNameV3"
+	operationListSecretsV4              = "CallListSecretsV4"
 )
 
 func (client Client) GetSecretsV3(request GetEncryptedSecretsV3Request) (GetEncryptedSecretsV3Response, error) {
@@ -166,6 +167,39 @@ func (client Client) GetSecretsRawV3(request GetRawSecretsV3Request) (GetRawSecr
 	if response.IsError() {
 		additionalContext := "Please make sure your secret path, workspace and environment name are all correct"
 		return GetRawSecretsV3Response{}, errors.NewAPIErrorWithResponse(operationGetSecretsRawV3, response, &additionalContext)
+	}
+
+	return secretsResponse, nil
+}
+
+// ListSecretsV4 lists the shared secrets of one folder. It never includes personal secrets and never
+// reads sub-folders.
+func (client Client) ListSecretsV4(request ListSecretsV4Request) (ListSecretsV4Response, error) {
+	var secretsResponse ListSecretsV4Response
+
+	response, err := client.Config.HttpClient.
+		R().
+		SetResult(&secretsResponse).
+		SetHeader("User-Agent", USER_AGENT).
+		SetQueryParams(map[string]string{
+			"projectId":                request.ProjectID,
+			"environment":              request.Environment,
+			"secretPath":               request.SecretPath,
+			"includeImports":           strconv.FormatBool(request.IncludeImports),
+			"viewSecretValue":          strconv.FormatBool(request.ViewSecretValue),
+			"expandSecretReferences":   strconv.FormatBool(request.ExpandSecretReferences),
+			"recursive":                "false",
+			"includePersonalOverrides": "false",
+		}).
+		Get("api/v4/secrets")
+
+	if err != nil {
+		return ListSecretsV4Response{}, errors.NewGenericRequestError(operationListSecretsV4, err)
+	}
+
+	if response.IsError() {
+		additionalContext := "Please make sure your secret path, project and environment slug are all correct"
+		return ListSecretsV4Response{}, errors.NewAPIErrorWithResponse(operationListSecretsV4, response, &additionalContext)
 	}
 
 	return secretsResponse, nil

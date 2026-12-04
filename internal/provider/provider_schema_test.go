@@ -46,4 +46,10 @@ func TestProviderSchemaIsValid(t *testing.T) {
 			t.Errorf("expected data source %s to be registered on the provider", name)
 		}
 	}
+
+	for _, name := range []string{"infisical_secret", "infisical_secrets"} {
+		if _, ok := resp.EphemeralResourceSchemas[name]; !ok {
+			t.Errorf("expected ephemeral resource %s to be registered on the provider", name)
+		}
+	}
 }
