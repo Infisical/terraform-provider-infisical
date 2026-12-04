@@ -78,7 +78,7 @@ func TestCertCreateSendsMetadata(t *testing.T) {
 	}
 }
 
-func TestCertCreateWithoutMetadataReadsItBack(t *testing.T) {
+func TestCertCreateWithoutMetadataLeavesItUnmanaged(t *testing.T) {
 	r := fakeAPI(t, nil, map[string]apiReply{
 		"POST /api/v1/cert-manager/certificates": {body: immediateCreateResponse, check: func(body map[string]interface{}) {
 			if _, ok := body["metadata"]; ok {
@@ -87,23 +87,25 @@ func TestCertCreateWithoutMetadataReadsItBack(t *testing.T) {
 		}},
 		"GET " + certAPI + "cert-new": reply(certDetailsWithMetadataJSON("cert-new", "serial-new", `[{"key":"owner","value":"set-in-infisical"}]`)),
 	})
-	got := runCreate(t, r, createPlanModel(types.SetUnknown(certificateMetadataElementType)))
-	if !got.Metadata.Equal(testMetadataSet("owner", "set-in-infisical")) {
-		t.Errorf("metadata in state = %v", got.Metadata)
+	got := runCreate(t, r, createPlanModel(types.SetNull(certificateMetadataElementType)))
+	if !got.Metadata.IsNull() {
+		t.Errorf("unconfigured metadata must stay null in state, got %v", got.Metadata)
 	}
 }
 
 func TestCertReadSetsMetadataFromAPI(t *testing.T) {
-	state := fieldCertModel()
-	state.Metadata = testMetadataSet("team", "payments")
 	for name, tt := range map[string]struct {
+		state    types.Set
 		metadata string
 		want     types.Set
 	}{
-		"changed_in_infisical": {`[{"key":"team","value":"billing"},{"key":"env","value":"prod"}]`, testMetadataSet("team", "billing", "env", "prod")},
-		"removed_in_infisical": {`[]`, testMetadataSet()},
+		"changed_in_infisical":      {testMetadataSet("team", "payments"), `[{"key":"team","value":"billing"},{"key":"env","value":"prod"}]`, testMetadataSet("team", "billing", "env", "prod")},
+		"removed_in_infisical":      {testMetadataSet("team", "payments"), `[]`, testMetadataSet()},
+		"unmanaged_stays_untracked": {types.SetNull(certificateMetadataElementType), `[{"key":"owner","value":"set-in-infisical"}]`, types.SetNull(certificateMetadataElementType)},
 	} {
 		t.Run(name, func(t *testing.T) {
+			state := fieldCertModel()
+			state.Metadata = tt.state
 			r := fakeAPI(t, nil, map[string]apiReply{"GET " + certAPI + "cert-old": reply(certDetailsWithMetadataJSON("cert-old", "serial-old", tt.metadata))})
 			resp := runRead(t, r, state)
 			if resp.Diagnostics.HasError() {
@@ -124,6 +126,7 @@ func TestCertUpdateMetadataInPlace(t *testing.T) {
 	}{
 		"changed_sends_the_whole_set": {testMetadataSet("team", "payments"), testMetadataSet("team", "billing", "env", "prod"), []infisical.MetaEntry{{Key: "env", Value: "prod"}, {Key: "team", Value: "billing"}}},
 		"empty_list_clears_it":        {testMetadataSet("team", "payments"), testMetadataSet(), []infisical.MetaEntry{}},
+		"removed_attribute_clears_it": {testMetadataSet("team", "payments"), types.SetNull(certificateMetadataElementType), []infisical.MetaEntry{}},
 		"first_set_on_old_state":      {types.SetNull(certificateMetadataElementType), testMetadataSet("team", "payments"), []infisical.MetaEntry{{Key: "team", Value: "payments"}}},
 	} {
 		t.Run(name, func(t *testing.T) {

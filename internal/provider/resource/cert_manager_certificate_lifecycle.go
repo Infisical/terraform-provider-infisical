@@ -249,13 +249,11 @@ func applyInPlaceChanges(state *certManagerCertificateResourceModel, plan certMa
 	state.RevokeOnDestroy = plan.RevokeOnDestroy
 	state.RevocationReason = plan.RevocationReason
 	state.DeleteOnDestroy = plan.DeleteOnDestroy
-	if !plan.Metadata.IsUnknown() {
-		state.Metadata = plan.Metadata
-	}
+	state.Metadata = plan.Metadata
 }
 
 func certificateMetadataChanged(plan, state certManagerCertificateResourceModel) bool {
-	if plan.Metadata.IsNull() || plan.Metadata.IsUnknown() || plan.Metadata.Equal(state.Metadata) {
+	if plan.Metadata.IsUnknown() || plan.Metadata.Equal(state.Metadata) {
 		return false
 	}
 	// Infisical refuses to update a deleted certificate, and the next plan replaces it anyway.
@@ -263,6 +261,9 @@ func certificateMetadataChanged(plan, state certManagerCertificateResourceModel)
 }
 
 func certificateMetadataFromSet(ctx context.Context, set types.Set, diagnostics *diag.Diagnostics) []infisical.MetaEntry {
+	if set.IsNull() {
+		return []infisical.MetaEntry{}
+	}
 	var entries []MetaEntry
 	diagnostics.Append(set.ElementsAs(ctx, &entries, false)...)
 	metadata := make([]infisical.MetaEntry, 0, len(entries))
