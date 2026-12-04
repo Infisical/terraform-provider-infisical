@@ -52,6 +52,11 @@ resource "infisical_cert_manager_certificate" "api_direct" {
   extended_key_usages = ["server_auth"]
   ttl                 = "90d"
   timeout_seconds     = 300
+
+  metadata = [
+    { key = "team", value = "payments" },
+    { key = "cost-center", value = "1234" },
+  ]
 }
 
 resource "infisical_cert_manager_certificate" "api_csr_file" {
@@ -159,6 +164,7 @@ output "cert_private_key" {
 - `key_usages` (List of String) Key usages for the certificate. Supported: digital_signature, key_encipherment, non_repudiation, data_encipherment, key_agreement, key_cert_sign, crl_sign, encipher_only, decipher_only
 - `locality` (String) The locality (L) for the certificate
 - `manual_renew_on_apply_within_days` (Number) Renew the certificate in place on `terraform apply` once it has fewer than this many days left before expiry. Nothing renews it between applies: if no apply runs before the certificate expires, it can no longer be renewed this way and has to be replaced. Only use it if you apply regularly; otherwise use `auto_renew` on the application profile. Must be at least 1 and smaller than the certificate lifetime. Not set by default.
+- `metadata` (Attributes Set) Key-value pairs attached to the certificate, such as an owner or a cost center. Certificate syncs can select certificates by metadata in `certificate_filters`. Terraform always reads the certificate's metadata, so when you set it, the plan shows every key it adds or removes, including keys added in Infisical. Changing it updates the certificate in place, and renewals keep it. Removing the attribute leaves the current metadata unchanged; set it to an empty list to remove all metadata. A replacement issues a new certificate with only the metadata in your configuration, so keep `metadata` set if certificate syncs depend on it. Metadata is not encrypted, so do not put secrets in it. Requires Infisical v0.158.7 or later. (see [below for nested schema](#nestedatt--metadata))
 - `organization` (String) The organization (O) for the certificate
 - `ou` (String) The organizational unit (OU) for the certificate
 - `province` (String) The state/province (ST) for the certificate
@@ -180,6 +186,14 @@ output "cert_private_key" {
 - `private_key` (String, Sensitive) The private key in PEM format (only available for direct field requests, not CSR-based).
 - `serial_number` (String) The serial number of the issued certificate
 - `status` (String) The status of the certificate: active or revoked. It is renewed when the certificate was renewed outside Terraform and that renewal is no longer available, and deleted when it was deleted outside Terraform but still has to be revoked because revoke_on_destroy is set. Use not_after to tell whether it has expired.
+
+<a id="nestedatt--metadata"></a>
+### Nested Schema for `metadata`
+
+Required:
+
+- `key` (String) The metadata key. Between 1 and 255 characters, with no leading or trailing whitespace.
+- `value` (String) The metadata value. At most 1020 characters, with no leading or trailing whitespace.
 
 ## Import
 

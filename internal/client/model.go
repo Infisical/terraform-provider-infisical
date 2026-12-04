@@ -3731,6 +3731,7 @@ type Certificate struct {
 	RenewedByCertificateId     string                       `json:"renewedByCertificateId,omitempty"`
 	RenewedFromCertificateId   string                       `json:"renewedFromCertificateId,omitempty"`
 	LatestRenewalCertificateId *string                      `json:"latestRenewalCertificateId,omitempty"`
+	Metadata                   []MetaEntry                  `json:"metadata,omitempty"`
 	CreatedAt                  string                       `json:"createdAt"`
 	UpdatedAt                  string                       `json:"updatedAt"`
 }
@@ -3764,6 +3765,7 @@ type RequestCertificateRequest struct {
 	CSR                  string                 `json:"csr,omitempty"`
 	Attributes           *CertificateAttributes `json:"attributes,omitempty"`
 	RemoveRootsFromChain bool                   `json:"removeRootsFromChain,omitempty"`
+	Metadata             []MetaEntry            `json:"metadata,omitempty"`
 }
 
 type CertificateResponse struct {
@@ -3804,6 +3806,11 @@ type RenewCertificateResponse struct {
 	IssuingCaCertificate string `json:"issuingCaCertificate"`
 	SerialNumber         string `json:"serialNumber"`
 	PrivateKey           string `json:"privateKey"`
+}
+
+type UpdateCertificateMetadataRequest struct {
+	CertificateId string      `json:"-"`
+	Metadata      []MetaEntry `json:"metadata"`
 }
 
 type RevokeCertificateRequest struct {

@@ -10,6 +10,7 @@ const (
 	operationGetCertificate              = "CallGetCertificate"
 	operationGetCertificateRequestStatus = "CallGetCertificateRequestStatus"
 	operationRenewCertificate            = "CallRenewCertificate"
+	operationUpdateCertificateMetadata   = "CallUpdateCertificateMetadata"
 	operationRevokeCertificate           = "CallRevokeCertificate"
 	operationDeleteCertificate           = "CallDeleteCertificate"
 	operationGetCertificateBundle        = "CallGetCertificateBundle"
@@ -102,6 +103,27 @@ func (client Client) RenewCertificate(request RenewCertificateRequest) (RenewCer
 	}
 
 	return renewResponse, nil
+}
+
+func (client Client) UpdateCertificateMetadata(request UpdateCertificateMetadataRequest) error {
+	if request.Metadata == nil {
+		request.Metadata = []MetaEntry{}
+	}
+	response, err := client.Config.HttpClient.
+		R().
+		SetHeader("User-Agent", USER_AGENT).
+		SetBody(request).
+		Patch(fmt.Sprintf("api/v1/cert-manager/certificates/%s", request.CertificateId))
+
+	if err != nil {
+		return errors.NewGenericRequestError(operationUpdateCertificateMetadata, err)
+	}
+
+	if response.IsError() {
+		return errors.NewAPIErrorWithResponse(operationUpdateCertificateMetadata, response, nil)
+	}
+
+	return nil
 }
 
 func (client Client) RevokeCertificate(request RevokeCertificateRequest) error {

@@ -249,6 +249,47 @@ func applyInPlaceChanges(state *certManagerCertificateResourceModel, plan certMa
 	state.RevokeOnDestroy = plan.RevokeOnDestroy
 	state.RevocationReason = plan.RevocationReason
 	state.DeleteOnDestroy = plan.DeleteOnDestroy
+	if !plan.Metadata.IsUnknown() {
+		state.Metadata = plan.Metadata
+	}
+}
+
+func certificateMetadataChanged(plan, state certManagerCertificateResourceModel) bool {
+	if plan.Metadata.IsNull() || plan.Metadata.IsUnknown() || plan.Metadata.Equal(state.Metadata) {
+		return false
+	}
+	// Infisical refuses to update a deleted certificate, and the next plan replaces it anyway.
+	return state.Status.ValueString() != certificateStatusDeleted
+}
+
+func certificateMetadataFromSet(ctx context.Context, set types.Set, diagnostics *diag.Diagnostics) []infisical.MetaEntry {
+	if set.IsNull() {
+		return []infisical.MetaEntry{}
+	}
+	var entries []MetaEntry
+	diagnostics.Append(set.ElementsAs(ctx, &entries, false)...)
+	metadata := make([]infisical.MetaEntry, 0, len(entries))
+	for _, entry := range entries {
+		metadata = append(metadata, infisical.MetaEntry{Key: entry.Key.ValueString(), Value: entry.Value.ValueString()})
+	}
+	return metadata
+}
+
+// Infisical does not stop a certificate from holding the same pair twice, and a set cannot hold duplicates.
+func certificateMetadataToSet(metadata []infisical.MetaEntry) types.Set {
+	elements := make([]attr.Value, 0, len(metadata))
+	seen := make(map[infisical.MetaEntry]bool, len(metadata))
+	for _, entry := range metadata {
+		if seen[entry] {
+			continue
+		}
+		seen[entry] = true
+		elements = append(elements, types.ObjectValueMust(certificateMetadataAttrTypes, map[string]attr.Value{
+			"key":   types.StringValue(entry.Key),
+			"value": types.StringValue(entry.Value),
+		}))
+	}
+	return types.SetValueMust(certificateMetadataElementType, elements)
 }
 
 func certificateIssuanceFailed(diagnostics diag.Diagnostics) bool {
