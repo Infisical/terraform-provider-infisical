@@ -64,7 +64,7 @@ provider "postgresql" {
 ### Optional
 
 - `expand_secret_references` (Boolean) Whether to replace secret references such as `${DB_HOST}` with the values they point to. When `true` and a secret in the folder references a secret the machine identity can't read, the whole read fails. Set it to `false` to get values with references as written. Defaults to `true`.
-- `include_imports` (Boolean) Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. When `view_secret_value` is also `true` and the machine identity can't read the value that wins for a key, the read fails. Defaults to `true`.
+- `include_imports` (Boolean) Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. The API leaves out imported secrets whose value the machine identity can't read, so when `view_secret_value` is `true` and the identity can't read a key's value in the import that should win, the value from an import higher in the list is returned instead. Defaults to `true`.
 - `view_secret_value` (Boolean) Whether to return secret values. When `false`, every secret the machine identity can see is returned with a null `value`, which only needs permission to describe secrets. Defaults to `true`.
 
 ### Read-Only

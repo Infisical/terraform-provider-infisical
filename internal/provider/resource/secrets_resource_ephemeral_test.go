@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
-	"strings"
 	"testing"
 
 	infisical "terraform-provider-infisical/internal/client"
@@ -44,8 +43,6 @@ type ephemeralSecretsFakeBackend struct {
 	queries []url.Values
 	status  int
 	body    string
-	// Served instead of body when the request sets viewSecretValue=false, if set.
-	bodyWithoutValues string
 }
 
 func newEphemeralSecretsTestResource(t *testing.T, backend *ephemeralSecretsFakeBackend) *ephemeralSecretsResource {
@@ -54,13 +51,9 @@ func newEphemeralSecretsTestResource(t *testing.T, backend *ephemeralSecretsFake
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v4/secrets", func(w http.ResponseWriter, r *http.Request) {
 		backend.queries = append(backend.queries, r.URL.Query())
-		body := backend.body
-		if r.URL.Query().Get("viewSecretValue") == "false" && backend.bodyWithoutValues != "" {
-			body = backend.bodyWithoutValues
-		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(backend.status)
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(backend.body))
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -243,56 +236,30 @@ func TestEphemeralSecretsWithoutValuesKeepsEveryKey(t *testing.T) {
 	}
 }
 
-func TestEphemeralSecretsChecksImportOwnershipWithoutValues(t *testing.T) {
-	backend := &ephemeralSecretsFakeBackend{status: http.StatusOK, body: ephemeralSecretsTestResponse}
-	_, resp := openEphemeralSecrets(t, newEphemeralSecretsTestResource(t, backend), nil)
-	if resp.Diagnostics.HasError() {
-		t.Fatalf("Open() diagnostics: %v", resp.Diagnostics)
-	}
-	if len(backend.queries) != 2 {
-		t.Fatalf("expected a list with values and one without, got %d requests", len(backend.queries))
-	}
-	if got := backend.queries[1].Get("viewSecretValue"); got != "false" {
-		t.Errorf("expected the second list to set viewSecretValue=false, got %q", got)
-	}
-}
-
 // With values requested, fnSecretsV2FromImports in Infisical core drops imported secrets whose value the identity
-// can't read. Without values it keeps every secret the identity can describe, so /prod still owns DB_PASSWORD.
-func TestEphemeralSecretsFailsWhenWinningImportIsUnreadable(t *testing.T) {
+// can't read, so /prod's DB_PASSWORD never reaches the provider and the /defaults value is returned.
+func TestEphemeralSecretsFallsBackWhenImportIsUnreadable(t *testing.T) {
 	backend := &ephemeralSecretsFakeBackend{
 		status: http.StatusOK,
 		body: `{
   "secrets": [],
   "imports": [
     {"secretPath": "/defaults", "environment": "prod", "secrets": [
-      {"id": "1", "type": "shared", "version": 1, "secretKey": "DB_PASSWORD", "secretValue": "dev", "secretValueHidden": false},
-      {"id": "2", "type": "shared", "version": 1, "secretKey": "LOG_LEVEL", "secretValue": "info", "secretValueHidden": false}
+      {"id": "1", "type": "shared", "version": 1, "secretKey": "DB_PASSWORD", "secretValue": "dev", "secretValueHidden": false}
     ]},
     {"secretPath": "/prod", "environment": "prod", "secrets": []}
   ]
 }`,
-		bodyWithoutValues: `{
-  "secrets": [],
-  "imports": [
-    {"secretPath": "/defaults", "environment": "prod", "secrets": [
-      {"id": "1", "type": "shared", "version": 1, "secretKey": "DB_PASSWORD", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true},
-      {"id": "2", "type": "shared", "version": 1, "secretKey": "LOG_LEVEL", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true}
-    ]},
-    {"secretPath": "/prod", "environment": "prod", "secrets": [
-      {"id": "3", "type": "shared", "version": 4, "secretKey": "DB_PASSWORD", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true},
-      {"id": "4", "type": "shared", "version": 1, "secretKey": "PROD_ONLY", "secretValue": "<hidden-by-infisical>", "secretValueHidden": true}
-    ]}
-  ]
-}`,
 	}
-	_, resp := openEphemeralSecrets(t, newEphemeralSecretsTestResource(t, backend), nil)
-	if !resp.Diagnostics.HasError() {
-		t.Fatal("expected Open() to fail when the import Infisical resolves a key to is unreadable")
+	result, resp := openEphemeralSecrets(t, newEphemeralSecretsTestResource(t, backend), nil)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Open() diagnostics: %v", resp.Diagnostics)
 	}
-	detail := resp.Diagnostics.Errors()[0].Detail()
-	if !strings.Contains(detail, "DB_PASSWORD, PROD_ONLY") || strings.Contains(detail, "LOG_LEVEL") {
-		t.Errorf("expected the error to name DB_PASSWORD and PROD_ONLY only, got %q", detail)
+	if got := result.Secrets["DB_PASSWORD"].Value.ValueString(); got != "dev" {
+		t.Errorf("expected DB_PASSWORD to fall back to the /defaults value, got %q", got)
+	}
+	if len(backend.queries) != 1 {
+		t.Errorf("expected one list request, got %d", len(backend.queries))
 	}
 }
 

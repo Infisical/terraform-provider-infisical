@@ -3,8 +3,6 @@ package resource
 import (
 	"context"
 	"fmt"
-	"sort"
-	"strings"
 	infisical "terraform-provider-infisical/internal/client"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -62,7 +60,7 @@ func (r *ephemeralSecretsResource) Schema(_ context.Context, _ ephemeral.SchemaR
 				Required:    true,
 			},
 			"include_imports": schema.BoolAttribute{
-				Description: "Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. When `view_secret_value` is also `true` and the machine identity can't read the value that wins for a key, the read fails. Defaults to `true`.",
+				Description: "Whether to include secrets imported into the folder. When a key exists both in the folder and in an import, the folder's secret wins. Between imports, the import placed lower in the folder's import list wins. The API leaves out imported secrets whose value the machine identity can't read, so when `view_secret_value` is `true` and the identity can't read a key's value in the import that should win, the value from an import higher in the list is returned instead. Defaults to `true`.",
 				Optional:    true,
 				Computed:    true,
 			},
@@ -147,15 +145,14 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 	viewSecretValue := config.ViewSecretValue.IsNull() || config.ViewSecretValue.ValueBool()
 	expandSecretReferences := config.ExpandSecretReferences.IsNull() || config.ExpandSecretReferences.ValueBool()
 
-	request := infisical.ListSecretsV4Request{
+	res, err := r.client.ListSecretsV4(infisical.ListSecretsV4Request{
 		ProjectID:              config.ProjectID.ValueString(),
 		Environment:            config.Environment.ValueString(),
 		SecretPath:             config.SecretPath.ValueString(),
 		IncludeImports:         includeImports,
 		ViewSecretValue:        viewSecretValue,
 		ExpandSecretReferences: expandSecretReferences,
-	}
-	res, err := r.client.ListSecretsV4(request)
+	})
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error Reading Infisical secrets",
@@ -164,46 +161,14 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 		return
 	}
 
-	// When values are requested, the API drops imported secrets whose value the identity can't read, so a
-	// lower import's value would take their place. Listing without values shows which layer Infisical
-	// resolves each key to, and any key whose winner was dropped fails the read instead.
-	if viewSecretValue && len(res.Imports) > 0 {
-		request.ViewSecretValue = false
-		described, err := r.client.ListSecretsV4(request)
-		if err != nil {
-			resp.Diagnostics.AddError(
-				"Error Reading Infisical secrets",
-				"Could not read Infisical secrets in folder "+config.SecretPath.ValueString()+": "+err.Error(),
-			)
-			return
-		}
-
-		readable := winningSecrets(res)
-		var unreadable []string
-		for key, owner := range winningSecrets(described) {
-			if readable[key].layer != owner.layer {
-				unreadable = append(unreadable, key)
-			}
-		}
-		if len(unreadable) > 0 {
-			sort.Strings(unreadable)
-			resp.Diagnostics.AddError(
-				"Error Reading Infisical secrets",
-				"The machine identity can't read the value of these imported secrets: "+strings.Join(unreadable, ", ")+
-					". Grant it permission to read their values, or set include_imports to false.",
-			)
-			return
-		}
-	}
-
 	secrets := make(map[string]ephemeralSecretsResourceSecretModel)
-	for key, winner := range winningSecrets(res) {
+	for key, secret := range winningSecrets(res) {
 		value := types.StringNull()
 		if viewSecretValue {
-			value = types.StringValue(winner.secret.SecretValue)
+			value = types.StringValue(secret.SecretValue)
 		}
 
-		metadata, diags := secretMetadataToMap(ctx, winner.secret.SecretMetadata)
+		metadata, diags := secretMetadataToMap(ctx, secret.SecretMetadata)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -212,7 +177,7 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 		secrets[key] = ephemeralSecretsResourceSecretModel{
 			Value:    value,
 			Metadata: metadata,
-			Version:  types.Int64Value(int64(winner.secret.Version)),
+			Version:  types.Int64Value(int64(secret.Version)),
 		}
 	}
 
@@ -227,26 +192,21 @@ func (r *ephemeralSecretsResource) Open(ctx context.Context, req ephemeral.OpenR
 	})...)
 }
 
-type winningSecret struct {
-	layer  string
-	secret infisical.SecretV4
-}
-
 // winningSecrets resolves each shared key to the secret Infisical uses for it: imports in list order with
 // later imports winning, then the folder itself, the same order the API uses for a single secret.
-func winningSecrets(res infisical.ListSecretsV4Response) map[string]winningSecret {
-	winners := make(map[string]winningSecret)
-	add := func(layer string, secrets []infisical.SecretV4) {
+func winningSecrets(res infisical.ListSecretsV4Response) map[string]infisical.SecretV4 {
+	winners := make(map[string]infisical.SecretV4)
+	add := func(secrets []infisical.SecretV4) {
 		for _, secret := range secrets {
 			if secret.Type == "shared" {
-				winners[secret.SecretKey] = winningSecret{layer: layer, secret: secret}
+				winners[secret.SecretKey] = secret
 			}
 		}
 	}
 	for _, secretImport := range res.Imports {
-		add("import "+secretImport.Environment+":"+secretImport.SecretPath, secretImport.Secrets)
+		add(secretImport.Secrets)
 	}
-	add("folder", res.Secrets)
+	add(res.Secrets)
 	return winners
 }
 
