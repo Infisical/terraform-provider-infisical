@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	infisical "terraform-provider-infisical/internal/client"
+	"terraform-provider-infisical/internal/pkg/validators"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -79,12 +80,12 @@ func certificateFiltersSchema(maxCertificates int) schema.SingleNestedAttribute 
 					Attributes: map[string]schema.Attribute{
 						"key": schema.StringAttribute{
 							Required:    true,
-							Validators:  []validator.String{notBlank(), noSurroundingWhitespace()},
+							Validators:  []validator.String{validators.MetadataString(1, 255)},
 							Description: "The metadata key the certificate must carry.",
 						},
 						"value": schema.StringAttribute{
 							Optional:    true,
-							Validators:  []validator.String{noSurroundingWhitespace()},
+							Validators:  []validator.String{validators.MetadataString(0, 1020)},
 							Description: "The value the key must have. Leave unset to match any value.",
 						},
 					},
@@ -321,17 +322,9 @@ func listCertificateSyncCertificates(client *infisical.Client, certificateSyncID
 	}
 }
 
-var (
-	nonBlankPattern  = regexp.MustCompile(`\S`)
-	untrimmedPattern = regexp.MustCompile(`^(\S(.*\S)?)?$`)
-)
+var nonBlankPattern = regexp.MustCompile(`\S`)
 
 // notBlank rejects values the API would trim to nothing, which would read back as null and never settle.
 func notBlank() validator.String {
 	return stringvalidator.RegexMatches(nonBlankPattern, "must not be empty or only whitespace")
-}
-
-// noSurroundingWhitespace rejects values the API would trim, which would read back changed on every refresh.
-func noSurroundingWhitespace() validator.String {
-	return stringvalidator.RegexMatches(untrimmedPattern, "must not start or end with whitespace")
 }

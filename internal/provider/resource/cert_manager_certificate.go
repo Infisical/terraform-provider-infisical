@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strings"
 	infisical "terraform-provider-infisical/internal/client"
@@ -24,6 +23,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -31,6 +31,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	infisicalerrors "terraform-provider-infisical/internal/errors"
+	"terraform-provider-infisical/internal/pkg/validators"
 )
 
 var (
@@ -92,10 +93,6 @@ var (
 		"value": types.StringType,
 	}
 	certificateMetadataElementType = types.ObjectType{AttrTypes: certificateMetadataAttrTypes}
-
-	// Infisical core trims metadata keys and values, so untrimmed input would read back different and never converge.
-	CERT_METADATA_KEY_REGEX   = regexp.MustCompile(`^\S(?:[\s\S]*\S)?$`)
-	CERT_METADATA_VALUE_REGEX = regexp.MustCompile(`^(?:\S(?:[\s\S]*\S)?)?$`)
 )
 
 func normalizeKeyUsage(usage string) string {
@@ -372,27 +369,25 @@ func (r *certManagerCertificateResource) Schema(_ context.Context, _ resource.Sc
 				Default:     booldefault.StaticBool(false),
 			},
 			"metadata": schema.SetNestedAttribute{
-				Description: "Key-value pairs attached to the certificate, such as an owner or a cost center. Certificate syncs can select certificates by metadata in `certificate_filters`. Terraform manages metadata only once you set it: from then on, keys added in Infisical show up as changes on the next plan, and removing the attribute removes all metadata from the certificate. Changing it updates the certificate in place, and renewals keep it. Metadata is not encrypted, so do not put secrets in it. Requires Infisical v0.158.7 or later.",
+				Description: "Key-value pairs attached to the certificate, such as an owner or a cost center. Certificate syncs can select certificates by metadata in `certificate_filters`. Terraform always reads the certificate's metadata, so when you set it, the plan shows every key it adds or removes, including keys added in Infisical. Changing it updates the certificate in place, and renewals keep it. Removing the attribute leaves the current metadata unchanged; set it to an empty list to remove all metadata. Metadata is not encrypted, so do not put secrets in it. Requires Infisical v0.158.7 or later.",
 				Optional:    true,
+				Computed:    true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"key": schema.StringAttribute{
 							Description: "The metadata key. Between 1 and 255 characters, with no leading or trailing whitespace.",
 							Required:    true,
-							Validators: []validator.String{
-								stringvalidator.LengthBetween(1, 255),
-								stringvalidator.RegexMatches(CERT_METADATA_KEY_REGEX, "must not start or end with whitespace"),
-							},
+							Validators:  []validator.String{validators.MetadataString(1, 255)},
 						},
 						"value": schema.StringAttribute{
 							Description: "The metadata value. At most 1020 characters, with no leading or trailing whitespace.",
 							Required:    true,
-							Validators: []validator.String{
-								stringvalidator.LengthAtMost(1020),
-								stringvalidator.RegexMatches(CERT_METADATA_VALUE_REGEX, "must not start or end with whitespace"),
-							},
+							Validators:  []validator.String{validators.MetadataString(0, 1020)},
 						},
 					},
+				},
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"id": schema.StringAttribute{
@@ -765,10 +760,16 @@ func (r *certManagerCertificateResource) populateCertificateDetails(ctx context.
 				*value = types.ListNull(types.StringType)
 			}
 		}
+		if plan.Metadata.IsUnknown() {
+			plan.Metadata = types.SetNull(certificateMetadataElementType)
+		}
 		return
 	}
 
 	cert := certDetails.Certificate
+	if plan.Metadata.IsUnknown() {
+		plan.Metadata = certificateMetadataToSet(cert.Metadata)
+	}
 	plan.Status = types.StringValue(cert.Status)
 	plan.OrderId = types.StringValue(cert.OrderId)
 	plan.CommonName = types.StringValue(cert.CommonName)
@@ -1195,11 +1196,7 @@ func (r *certManagerCertificateResource) read(ctx context.Context, req resource.
 	state.NotAfter = types.StringValue(cert.NotAfter)
 	state.KeyAlgorithm = types.StringValue(cert.KeyAlgorithm)
 	state.SignatureAlgorithm = types.StringValue(cert.SignatureAlgorithm)
-	// Like the identity resource, Terraform tracks metadata only once it is set, so metadata added in Infisical to a
-	// certificate whose configuration never set it is not reported as drift or removed.
-	if !state.Metadata.IsNull() {
-		state.Metadata = certificateMetadataToSet(cert.Metadata)
-	}
+	state.Metadata = certificateMetadataToSet(cert.Metadata)
 
 	if state.TTL.IsNull() || state.TTL.IsUnknown() {
 		if nb, err := time.Parse(time.RFC3339, cert.NotBefore); err == nil {

@@ -78,7 +78,7 @@ func TestCertCreateSendsMetadata(t *testing.T) {
 	}
 }
 
-func TestCertCreateWithoutMetadataLeavesItUnmanaged(t *testing.T) {
+func TestCertCreateWithoutMetadataReadsItBack(t *testing.T) {
 	r := fakeAPI(t, nil, map[string]apiReply{
 		"POST /api/v1/cert-manager/certificates": {body: immediateCreateResponse, check: func(body map[string]interface{}) {
 			if _, ok := body["metadata"]; ok {
@@ -87,9 +87,9 @@ func TestCertCreateWithoutMetadataLeavesItUnmanaged(t *testing.T) {
 		}},
 		"GET " + certAPI + "cert-new": reply(certDetailsWithMetadataJSON("cert-new", "serial-new", `[{"key":"owner","value":"set-in-infisical"}]`)),
 	})
-	got := runCreate(t, r, createPlanModel(types.SetNull(certificateMetadataElementType)))
-	if !got.Metadata.IsNull() {
-		t.Errorf("unconfigured metadata must stay null in state, got %v", got.Metadata)
+	got := runCreate(t, r, createPlanModel(types.SetUnknown(certificateMetadataElementType)))
+	if !got.Metadata.Equal(testMetadataSet("owner", "set-in-infisical")) {
+		t.Errorf("metadata in state = %v", got.Metadata)
 	}
 }
 
@@ -99,9 +99,10 @@ func TestCertReadSetsMetadataFromAPI(t *testing.T) {
 		metadata string
 		want     types.Set
 	}{
-		"changed_in_infisical":      {testMetadataSet("team", "payments"), `[{"key":"team","value":"billing"},{"key":"env","value":"prod"}]`, testMetadataSet("team", "billing", "env", "prod")},
-		"removed_in_infisical":      {testMetadataSet("team", "payments"), `[]`, testMetadataSet()},
-		"unmanaged_stays_untracked": {types.SetNull(certificateMetadataElementType), `[{"key":"owner","value":"set-in-infisical"}]`, types.SetNull(certificateMetadataElementType)},
+		"changed_in_infisical":     {testMetadataSet("team", "payments"), `[{"key":"team","value":"billing"},{"key":"env","value":"prod"}]`, testMetadataSet("team", "billing", "env", "prod")},
+		"removed_in_infisical":     {testMetadataSet("team", "payments"), `[]`, testMetadataSet()},
+		"read_before_it_is_set":    {types.SetNull(certificateMetadataElementType), `[{"key":"owner","value":"set-in-infisical"}]`, testMetadataSet("owner", "set-in-infisical")},
+		"duplicate_pair_read_once": {testMetadataSet("team", "payments"), `[{"key":"team","value":"payments"},{"key":"team","value":"payments"}]`, testMetadataSet("team", "payments")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			state := fieldCertModel()
@@ -126,7 +127,6 @@ func TestCertUpdateMetadataInPlace(t *testing.T) {
 	}{
 		"changed_sends_the_whole_set": {testMetadataSet("team", "payments"), testMetadataSet("team", "billing", "env", "prod"), []infisical.MetaEntry{{Key: "env", Value: "prod"}, {Key: "team", Value: "billing"}}},
 		"empty_list_clears_it":        {testMetadataSet("team", "payments"), testMetadataSet(), []infisical.MetaEntry{}},
-		"removed_attribute_clears_it": {testMetadataSet("team", "payments"), types.SetNull(certificateMetadataElementType), []infisical.MetaEntry{}},
 		"first_set_on_old_state":      {types.SetNull(certificateMetadataElementType), testMetadataSet("team", "payments"), []infisical.MetaEntry{{Key: "team", Value: "payments"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -201,18 +201,5 @@ func TestCertUpdateMetadataSkipsDeletedCertificate(t *testing.T) {
 	resp, _ := runUpdate(t, newCertTestResource(t, failOnRequest(t)), certPlan(t, certTestSchema(t), &plan), state)
 	if resp.Diagnostics.HasError() {
 		t.Fatal(resp.Diagnostics)
-	}
-}
-
-func TestCertMetadataRejectsSurroundingWhitespace(t *testing.T) {
-	for value, want := range map[string]bool{"payments": true, "two words": true, "": false, " team": false, "team ": false, "a\nb": true} {
-		if got := CERT_METADATA_KEY_REGEX.MatchString(value); got != want {
-			t.Errorf("key %q: match = %t, want %t", value, got, want)
-		}
-	}
-	for value, want := range map[string]bool{"": true, "prod": true, " prod": false, "prod\n": false} {
-		if got := CERT_METADATA_VALUE_REGEX.MatchString(value); got != want {
-			t.Errorf("value %q: match = %t, want %t", value, got, want)
-		}
 	}
 }
