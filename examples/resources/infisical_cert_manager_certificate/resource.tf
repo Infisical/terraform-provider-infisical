@@ -31,6 +31,11 @@ resource "infisical_cert_manager_certificate" "api_direct" {
   extended_key_usages = ["server_auth"]
   ttl                 = "90d"
   timeout_seconds     = 300
+
+  metadata = [
+    { key = "team", value = "payments" },
+    { key = "cost-center", value = "1234" },
+  ]
 }
 
 resource "infisical_cert_manager_certificate" "api_csr_file" {

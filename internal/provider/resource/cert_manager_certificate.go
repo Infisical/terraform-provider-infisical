@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	infisical "terraform-provider-infisical/internal/client"
@@ -13,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -22,6 +24,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -84,6 +87,18 @@ var (
 	}
 )
 
+var (
+	certificateMetadataAttrTypes = map[string]attr.Type{
+		"key":   types.StringType,
+		"value": types.StringType,
+	}
+	certificateMetadataElementType = types.ObjectType{AttrTypes: certificateMetadataAttrTypes}
+
+	// Infisical core trims metadata keys and values, so untrimmed input would read back different and never converge.
+	CERT_METADATA_KEY_REGEX   = regexp.MustCompile(`^\S(?:[\s\S]*\S)?$`)
+	CERT_METADATA_VALUE_REGEX = regexp.MustCompile(`^(?:\S(?:[\s\S]*\S)?)?$`)
+)
+
 func normalizeKeyUsage(usage string) string {
 	if v, ok := legacyKeyUsageMap[usage]; ok {
 		return v
@@ -134,6 +149,7 @@ type certManagerCertificateResourceModel struct {
 	RevokeOnDestroy              types.Bool   `tfsdk:"revoke_on_destroy"`
 	RevocationReason             types.String `tfsdk:"revocation_reason_on_destroy"`
 	DeleteOnDestroy              types.Bool   `tfsdk:"delete_on_destroy"`
+	Metadata                     types.Set    `tfsdk:"metadata"`
 	Id                           types.String `tfsdk:"id"`
 	OrderId                      types.String `tfsdk:"order_id"`
 	CertificateRequestId         types.String `tfsdk:"certificate_request_id"`
@@ -355,6 +371,34 @@ func (r *certManagerCertificateResource) Schema(_ context.Context, _ resource.Sc
 				Optional:    true,
 				Computed:    true,
 				Default:     booldefault.StaticBool(false),
+			},
+			"metadata": schema.SetNestedAttribute{
+				Description: "Key-value pairs attached to the certificate, such as an owner or a cost center. Certificate syncs can select certificates by metadata in `certificate_filters`. When set, Terraform manages every key on the certificate, so keys added in Infisical show up as changes on the next plan. Changing it updates the certificate in place, and renewals keep it. Set it to an empty list to remove all metadata; removing the attribute leaves the current metadata unchanged. Metadata is not encrypted, so do not put secrets in it.",
+				Optional:    true,
+				Computed:    true,
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"key": schema.StringAttribute{
+							Description: "The metadata key. Between 1 and 255 characters, with no leading or trailing whitespace.",
+							Required:    true,
+							Validators: []validator.String{
+								stringvalidator.LengthBetween(1, 255),
+								stringvalidator.RegexMatches(CERT_METADATA_KEY_REGEX, "must not start or end with whitespace"),
+							},
+						},
+						"value": schema.StringAttribute{
+							Description: "The metadata value. At most 1020 characters, with no leading or trailing whitespace.",
+							Required:    true,
+							Validators: []validator.String{
+								stringvalidator.LengthAtMost(1020),
+								stringvalidator.RegexMatches(CERT_METADATA_VALUE_REGEX, "must not start or end with whitespace"),
+							},
+						},
+					},
+				},
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"id": schema.StringAttribute{
 				Description: "The ID of the certificate. Changes when the certificate is renewed.",
@@ -639,6 +683,13 @@ func (r *certManagerCertificateResource) Create(ctx context.Context, req resourc
 		certRequest.Attributes = &attributes
 	}
 
+	if !plan.Metadata.IsNull() && !plan.Metadata.IsUnknown() {
+		certRequest.Metadata = certificateMetadataFromSet(ctx, plan.Metadata, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	requestResponse, err := r.client.RequestCertificate(certRequest)
 	if err != nil {
 		resp.Diagnostics.AddError("Error requesting certificate", err.Error())
@@ -719,10 +770,16 @@ func (r *certManagerCertificateResource) populateCertificateDetails(ctx context.
 				*value = types.ListNull(types.StringType)
 			}
 		}
+		if plan.Metadata.IsUnknown() {
+			plan.Metadata = types.SetNull(certificateMetadataElementType)
+		}
 		return
 	}
 
 	cert := certDetails.Certificate
+	if plan.Metadata.IsUnknown() {
+		plan.Metadata = certificateMetadataToSet(cert.Metadata)
+	}
 	plan.Status = types.StringValue(cert.Status)
 	plan.OrderId = types.StringValue(cert.OrderId)
 	plan.CommonName = types.StringValue(cert.CommonName)
@@ -1149,6 +1206,7 @@ func (r *certManagerCertificateResource) read(ctx context.Context, req resource.
 	state.NotAfter = types.StringValue(cert.NotAfter)
 	state.KeyAlgorithm = types.StringValue(cert.KeyAlgorithm)
 	state.SignatureAlgorithm = types.StringValue(cert.SignatureAlgorithm)
+	state.Metadata = certificateMetadataToSet(cert.Metadata)
 
 	if state.TTL.IsNull() || state.TTL.IsUnknown() {
 		if nb, err := time.Parse(time.RFC3339, cert.NotBefore); err == nil {
@@ -1265,6 +1323,23 @@ func (r *certManagerCertificateResource) update(ctx context.Context, req resourc
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+
+	// Updating before a renewal lets the renewed certificate inherit the new metadata from the one it replaces.
+	if certificateMetadataChanged(plan, state) {
+		metadata := certificateMetadataFromSet(ctx, plan.Metadata, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		err := r.client.UpdateCertificateMetadata(infisical.UpdateCertificateMetadataRequest{
+			CertificateId: state.Id.ValueString(),
+			Metadata:      metadata,
+		})
+		if err != nil {
+			resp.Diagnostics.AddError("Error updating certificate metadata", "Couldn't update certificate metadata, unexpected error: "+err.Error())
+			return
+		}
+		state.Metadata = plan.Metadata
 	}
 
 	drifted := hasCSRValue(plan.CSR) && privateFlagSet(ctx, private, certificateCSRDriftKey)

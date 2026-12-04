@@ -117,6 +117,7 @@ func fieldCertModel() certManagerCertificateResourceModel {
 		RevokeOnDestroy:              types.BoolValue(false),
 		RevocationReason:             types.StringValue("unspecified"),
 		DeleteOnDestroy:              types.BoolValue(false),
+		Metadata:                     types.SetNull(certificateMetadataElementType),
 		Id:                           types.StringValue("cert-old"),
 		OrderId:                      types.StringValue("order-1"),
 		CertificateRequestId:         types.StringValue("req-old"),
