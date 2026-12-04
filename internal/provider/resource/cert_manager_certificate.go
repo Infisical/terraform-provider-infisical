@@ -369,7 +369,7 @@ func (r *certManagerCertificateResource) Schema(_ context.Context, _ resource.Sc
 				Default:     booldefault.StaticBool(false),
 			},
 			"metadata": schema.SetNestedAttribute{
-				Description: "Key-value pairs attached to the certificate, such as an owner or a cost center. Certificate syncs can select certificates by metadata in `certificate_filters`. Terraform always reads the certificate's metadata, so when you set it, the plan shows every key it adds or removes, including keys added in Infisical. Changing it updates the certificate in place, and renewals keep it. Removing the attribute leaves the current metadata unchanged; set it to an empty list to remove all metadata. Metadata is not encrypted, so do not put secrets in it. Requires Infisical v0.158.7 or later.",
+				Description: "Key-value pairs attached to the certificate, such as an owner or a cost center. Certificate syncs can select certificates by metadata in `certificate_filters`. Terraform always reads the certificate's metadata, so when you set it, the plan shows every key it adds or removes, including keys added in Infisical. Changing it updates the certificate in place, and renewals keep it. Removing the attribute leaves the current metadata unchanged; set it to an empty list to remove all metadata. A replacement issues a new certificate with only the metadata in your configuration, so keep `metadata` set if certificate syncs depend on it. Metadata is not encrypted, so do not put secrets in it. Requires Infisical v0.158.7 or later.",
 				Optional:    true,
 				Computed:    true,
 				NestedObject: schema.NestedAttributeObject{

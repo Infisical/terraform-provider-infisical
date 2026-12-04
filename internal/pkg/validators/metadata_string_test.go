@@ -31,6 +31,7 @@ func TestMetadataString(t *testing.T) {
 		{"byte order mark", "\ufeffteam", 1, 255, false},
 		{"ideographic space", "team\u3000", 1, 255, false},
 		{"zero width space is kept by core", "team\u200b", 1, 255, true},
+		{"next line is kept by core", "team\u0085", 1, 255, true},
 		{"cjk counts one each", strings.Repeat("日", 400), 0, 1020, true},
 		{"cjk at the limit", strings.Repeat("日", 1020), 0, 1020, true},
 		{"cjk over the limit", strings.Repeat("日", 1021), 0, 1020, false},

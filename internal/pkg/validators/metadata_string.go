@@ -51,9 +51,10 @@ func (v metadataStringValidator) ValidateString(_ context.Context, req validator
 	}
 }
 
-// JavaScript's String.prototype.trim, which zod's trim() calls, also strips U+FEFF, which Go does not treat as space.
+// JavaScript's String.prototype.trim, which zod's trim() calls, strips U+FEFF but keeps U+0085, the reverse of Go's
+// unicode.IsSpace.
 func isTrimmedByCore(r rune) bool {
-	return unicode.IsSpace(r) || r == '\ufeff'
+	return r != '\u0085' && unicode.IsSpace(r) || r == '\ufeff'
 }
 
 // Core is JavaScript, where a string's length is its UTF-16 code units, so a character outside the BMP counts twice.
