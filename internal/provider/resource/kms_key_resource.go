@@ -28,9 +28,10 @@ var (
 
 	ENCRYPTION_ALGORITHM_AES_256_GCM   = "aes-256-gcm"
 	ENCRYPTION_ALGORITHM_AES_128_GCM   = "aes-128-gcm"
+	ENCRYPTION_ALGORITHM_RSA_2048      = "RSA_2048"
 	ENCRYPTION_ALGORITHM_RSA_4096      = "RSA_4096"
 	ENCRYPTION_ALGORITHM_ECC_NIST_P256 = "ECC_NIST_P256"
-	SUPPORTED_ENCRYPTION_ALGORITHMS    = []string{ENCRYPTION_ALGORITHM_AES_256_GCM, ENCRYPTION_ALGORITHM_AES_128_GCM, ENCRYPTION_ALGORITHM_RSA_4096, ENCRYPTION_ALGORITHM_ECC_NIST_P256}
+	SUPPORTED_ENCRYPTION_ALGORITHMS    = []string{ENCRYPTION_ALGORITHM_AES_256_GCM, ENCRYPTION_ALGORITHM_AES_128_GCM, ENCRYPTION_ALGORITHM_RSA_2048, ENCRYPTION_ALGORITHM_RSA_4096, ENCRYPTION_ALGORITHM_ECC_NIST_P256}
 )
 
 var (
@@ -122,7 +123,7 @@ func (r *kmsKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				},
 			},
 			"encryption_algorithm": schema.StringAttribute{
-				Description: "The encryption algorithm for the key. Options: " + strings.Join(SUPPORTED_ENCRYPTION_ALGORITHMS, ", ") + ". Defaults to '" + ENCRYPTION_ALGORITHM_AES_256_GCM + "'.",
+				Description: "The encryption algorithm for the key. Options: " + strings.Join(SUPPORTED_ENCRYPTION_ALGORITHMS, ", ") + ". Defaults to '" + ENCRYPTION_ALGORITHM_AES_256_GCM + "'. " + ENCRYPTION_ALGORITHM_RSA_2048 + " needs Infisical v0.167.23 or later.",
 				Optional:    true,
 				Computed:    true,
 				Default:     stringdefault.StaticString(ENCRYPTION_ALGORITHM_AES_256_GCM),
