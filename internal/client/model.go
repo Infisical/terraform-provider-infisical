@@ -3025,6 +3025,7 @@ type ListGroupMachineIdentitiesRequest struct {
 
 type ListGroupMachineIdentitiesResponse struct {
 	MachineIdentities []GroupMachineIdentity `json:"machineIdentities"`
+	TotalCount        int                    `json:"totalCount"`
 }
 
 type RemoveGroupMachineIdentityRequest struct {
