@@ -3763,8 +3763,27 @@ type Certificate struct {
 	RenewedFromCertificateId   string                       `json:"renewedFromCertificateId,omitempty"`
 	LatestRenewalCertificateId *string                      `json:"latestRenewalCertificateId,omitempty"`
 	Metadata                   []MetaEntry                  `json:"metadata,omitempty"`
+	FriendlyName               string                       `json:"friendlyName,omitempty"`
+	Source                     string                       `json:"source,omitempty"`
+	RevokedAt                  string                       `json:"revokedAt,omitempty"`
+	FingerprintSha256          string                       `json:"fingerprintSha256,omitempty"`
+	IsCA                       *bool                        `json:"isCA,omitempty"`
+	Subject                    *CertificateSubject          `json:"subject,omitempty"`
+	Fingerprints               *CertificateFingerprints     `json:"fingerprints,omitempty"`
 	CreatedAt                  string                       `json:"createdAt"`
 	UpdatedAt                  string                       `json:"updatedAt"`
+}
+
+type CertificateSubject struct {
+	Organization       string `json:"organization,omitempty"`
+	OrganizationalUnit string `json:"organizationalUnit,omitempty"`
+	Country            string `json:"country,omitempty"`
+	State              string `json:"state,omitempty"`
+	Locality           string `json:"locality,omitempty"`
+}
+
+type CertificateFingerprints struct {
+	Sha256 string `json:"sha256"`
 }
 
 type CertificateAltName struct {

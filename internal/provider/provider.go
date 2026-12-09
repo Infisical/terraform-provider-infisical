@@ -413,6 +413,7 @@ func (p *infisicalProvider) DataSources(_ context.Context) []func() datasource.D
 		infisicalDatasource.NewIdentityDataSource,
 		infisicalDatasource.NewIdentitiesListDataSource,
 		infisicalDatasource.NewKMSKeyDataSource,
+		infisicalDatasource.NewCertManagerCertificateDataSource,
 		infisicalDatasource.NewSecretMetadataDataSource,
 		infisicalDatasource.NewProjectIdentityDataSource,
 		infisicalDatasource.NewProjectRoleDataSource,

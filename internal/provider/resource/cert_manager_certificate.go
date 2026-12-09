@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	infisical "terraform-provider-infisical/internal/client"
+	pkgcertificate "terraform-provider-infisical/internal/pkg/certificate"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
@@ -66,25 +67,6 @@ var (
 		"client_auth", "server_auth", "code_signing",
 		"email_protection", "ocsp_signing", "time_stamping",
 	}
-	legacyKeyUsageMap = map[string]string{
-		"digitalSignature": "digital_signature",
-		"keyEncipherment":  "key_encipherment",
-		"nonRepudiation":   "non_repudiation",
-		"dataEncipherment": "data_encipherment",
-		"keyAgreement":     "key_agreement",
-		"keyCertSign":      "key_cert_sign",
-		"cRLSign":          "crl_sign",
-		"encipherOnly":     "encipher_only",
-		"decipherOnly":     "decipher_only",
-	}
-	legacyExtendedKeyUsageMap = map[string]string{
-		"clientAuth":      "client_auth",
-		"serverAuth":      "server_auth",
-		"codeSigning":     "code_signing",
-		"emailProtection": "email_protection",
-		"ocspSigning":     "ocsp_signing",
-		"timeStamping":    "time_stamping",
-	}
 )
 
 var (
@@ -94,20 +76,6 @@ var (
 	}
 	certificateMetadataElementType = types.ObjectType{AttrTypes: certificateMetadataAttrTypes}
 )
-
-func normalizeKeyUsage(usage string) string {
-	if v, ok := legacyKeyUsageMap[usage]; ok {
-		return v
-	}
-	return usage
-}
-
-func normalizeExtendedKeyUsage(usage string) string {
-	if v, ok := legacyExtendedKeyUsageMap[usage]; ok {
-		return v
-	}
-	return usage
-}
 
 var (
 	_ resource.Resource                   = &certManagerCertificateResource{}
@@ -836,7 +804,7 @@ func (r *certManagerCertificateResource) populateCertificateDetails(ctx context.
 	if len(cert.KeyUsages) > 0 {
 		normalized := make([]string, len(cert.KeyUsages))
 		for i, u := range cert.KeyUsages {
-			normalized[i] = normalizeKeyUsage(u)
+			normalized[i] = pkgcertificate.NormalizeKeyUsage(u)
 		}
 		if list, diags := types.ListValueFrom(ctx, types.StringType, normalized); !diags.HasError() {
 			plan.KeyUsages = list
@@ -848,7 +816,7 @@ func (r *certManagerCertificateResource) populateCertificateDetails(ctx context.
 	if len(cert.ExtendedKeyUsages) > 0 {
 		normalized := make([]string, len(cert.ExtendedKeyUsages))
 		for i, u := range cert.ExtendedKeyUsages {
-			normalized[i] = normalizeExtendedKeyUsage(u)
+			normalized[i] = pkgcertificate.NormalizeExtendedKeyUsage(u)
 		}
 		if list, diags := types.ListValueFrom(ctx, types.StringType, normalized); !diags.HasError() {
 			plan.ExtendedKeyUsages = list
@@ -1237,7 +1205,7 @@ func (r *certManagerCertificateResource) read(ctx context.Context, req resource.
 	if len(cert.KeyUsages) > 0 {
 		normalized := make([]string, len(cert.KeyUsages))
 		for i, u := range cert.KeyUsages {
-			normalized[i] = normalizeKeyUsage(u)
+			normalized[i] = pkgcertificate.NormalizeKeyUsage(u)
 		}
 		keyUsagesList, diags := types.ListValueFrom(ctx, types.StringType, normalized)
 		resp.Diagnostics.Append(diags...)
@@ -1249,7 +1217,7 @@ func (r *certManagerCertificateResource) read(ctx context.Context, req resource.
 	if len(cert.ExtendedKeyUsages) > 0 {
 		normalized := make([]string, len(cert.ExtendedKeyUsages))
 		for i, u := range cert.ExtendedKeyUsages {
-			normalized[i] = normalizeExtendedKeyUsage(u)
+			normalized[i] = pkgcertificate.NormalizeExtendedKeyUsage(u)
 		}
 		extKeyUsagesList, diags := types.ListValueFrom(ctx, types.StringType, normalized)
 		resp.Diagnostics.Append(diags...)
