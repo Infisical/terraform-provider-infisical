@@ -5,7 +5,7 @@ subcategory: "Certificate Management"
 description: |-
   Read an existing certificate in Certificate Manager by its ID, including certificates that were imported, issued or discovered. Returns the certificate and its chain in PEM format, never the private key.
   The data source always reads the certificate with the ID you give it. Renewing a certificate creates a new certificate with a new ID, so check renewed_by_certificate_id and point id at latest_renewal_certificate_id when it is set. Revoked and expired certificates are returned too, so check status and not_after if your configuration needs an active certificate.
-  Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role, a custom role that can read certificates, or a role in the certificate's application.
+  Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role or a role in the certificate's application.
 ---
 
 # infisical_cert_manager_certificate (Data Source)
@@ -14,7 +14,7 @@ Read an existing certificate in Certificate Manager by its ID, including certifi
 
 The data source always reads the certificate with the ID you give it. Renewing a certificate creates a new certificate with a new ID, so check `renewed_by_certificate_id` and point `id` at `latest_renewal_certificate_id` when it is set. Revoked and expired certificates are returned too, so check `status` and `not_after` if your configuration needs an active certificate.
 
-Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role, a custom role that can read certificates, or a role in the certificate's application.
+Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role or a role in the certificate's application.
 
 ## Example Usage
 

@@ -86,7 +86,7 @@ func (d *CertManagerCertificateDataSource) Schema(_ context.Context, _ datasourc
 	resp.Schema = schema.Schema{
 		Description: "Read an existing certificate in Certificate Manager by its ID, including certificates that were imported, issued or discovered. Returns the certificate and its chain in PEM format, never the private key.\n\n" +
 			"The data source always reads the certificate with the ID you give it. Renewing a certificate creates a new certificate with a new ID, so check `renewed_by_certificate_id` and point `id` at `latest_renewal_certificate_id` when it is set. Revoked and expired certificates are returned too, so check `status` and `not_after` if your configuration needs an active certificate.\n\n" +
-			"Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role, a custom role that can read certificates, or a role in the certificate's application.",
+			"Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role or a role in the certificate's application.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description: "The ID of the certificate. Copy the **Certificate ID** from the certificate's page in Certificate Manager.",
@@ -194,7 +194,7 @@ func addCertificateReadError(diags *diag.Diagnostics, id string, err error) {
 	}
 	var apiErr *infisicalerrors.APIError
 	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden {
-		diags.AddError("Permission denied reading certificate", fmt.Sprintf("The machine identity cannot read certificate %s. Give it the Certificate Manager admin role, a custom role that can read certificates, or a role in the certificate's application. %s", id, err.Error()))
+		diags.AddError("Permission denied reading certificate", fmt.Sprintf("The machine identity cannot read certificate %s. Give it the Certificate Manager admin role or a role in the certificate's application. %s", id, err.Error()))
 		return
 	}
 	diags.AddError("Error reading certificate", "Couldn't read certificate, unexpected error: "+err.Error())
