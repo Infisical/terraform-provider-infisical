@@ -14,12 +14,14 @@ var (
 		"decipherOnly":     "decipher_only",
 	}
 	extendedKeyUsageMap = map[string]string{
-		"clientAuth":      "client_auth",
-		"serverAuth":      "server_auth",
-		"codeSigning":     "code_signing",
-		"emailProtection": "email_protection",
-		"ocspSigning":     "ocsp_signing",
-		"timeStamping":    "time_stamping",
+		"clientAuth":          "client_auth",
+		"serverAuth":          "server_auth",
+		"codeSigning":         "code_signing",
+		"emailProtection":     "email_protection",
+		"ocspSigning":         "ocsp_signing",
+		"timeStamping":        "time_stamping",
+		"smartCardLogon":      "smart_card_logon",
+		"anyExtendedKeyUsage": "any_purpose",
 	}
 )
 

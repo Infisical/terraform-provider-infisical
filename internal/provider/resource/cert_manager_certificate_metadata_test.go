@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	infisical "terraform-provider-infisical/internal/client"
+	pkgcertificate "terraform-provider-infisical/internal/pkg/certificate"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -21,7 +22,7 @@ func testMetadataSet(pairs ...string) types.Set {
 	for i := 0; i+1 < len(pairs); i += 2 {
 		entries = append(entries, infisical.MetaEntry{Key: pairs[i], Value: pairs[i+1]})
 	}
-	return certificateMetadataToSet(entries)
+	return pkgcertificate.MetadataToSet(entries)
 }
 
 func certDetailsWithMetadataJSON(id, serial, metadata string) string {
@@ -87,7 +88,7 @@ func TestCertCreateWithoutMetadataReadsItBack(t *testing.T) {
 		}},
 		"GET " + certAPI + "cert-new": reply(certDetailsWithMetadataJSON("cert-new", "serial-new", `[{"key":"owner","value":"set-in-infisical"}]`)),
 	})
-	got := runCreate(t, r, createPlanModel(types.SetUnknown(certificateMetadataElementType)))
+	got := runCreate(t, r, createPlanModel(types.SetUnknown(pkgcertificate.MetadataElementType)))
 	if !got.Metadata.Equal(testMetadataSet("owner", "set-in-infisical")) {
 		t.Errorf("metadata in state = %v", got.Metadata)
 	}
@@ -101,7 +102,7 @@ func TestCertReadSetsMetadataFromAPI(t *testing.T) {
 	}{
 		"changed_in_infisical":     {testMetadataSet("team", "payments"), `[{"key":"team","value":"billing"},{"key":"env","value":"prod"}]`, testMetadataSet("team", "billing", "env", "prod")},
 		"removed_in_infisical":     {testMetadataSet("team", "payments"), `[]`, testMetadataSet()},
-		"read_before_it_is_set":    {types.SetNull(certificateMetadataElementType), `[{"key":"owner","value":"set-in-infisical"}]`, testMetadataSet("owner", "set-in-infisical")},
+		"read_before_it_is_set":    {types.SetNull(pkgcertificate.MetadataElementType), `[{"key":"owner","value":"set-in-infisical"}]`, testMetadataSet("owner", "set-in-infisical")},
 		"duplicate_pair_read_once": {testMetadataSet("team", "payments"), `[{"key":"team","value":"payments"},{"key":"team","value":"payments"}]`, testMetadataSet("team", "payments")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -127,7 +128,7 @@ func TestCertUpdateMetadataInPlace(t *testing.T) {
 	}{
 		"changed_sends_the_whole_set": {testMetadataSet("team", "payments"), testMetadataSet("team", "billing", "env", "prod"), []infisical.MetaEntry{{Key: "env", Value: "prod"}, {Key: "team", Value: "billing"}}},
 		"empty_list_clears_it":        {testMetadataSet("team", "payments"), testMetadataSet(), []infisical.MetaEntry{}},
-		"first_set_on_old_state":      {types.SetNull(certificateMetadataElementType), testMetadataSet("team", "payments"), []infisical.MetaEntry{{Key: "team", Value: "payments"}}},
+		"first_set_on_old_state":      {types.SetNull(pkgcertificate.MetadataElementType), testMetadataSet("team", "payments"), []infisical.MetaEntry{{Key: "team", Value: "payments"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			state := fieldCertModel()

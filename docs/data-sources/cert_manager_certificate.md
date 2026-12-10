@@ -5,7 +5,7 @@ subcategory: "Certificate Management"
 description: |-
   Read an existing certificate in Certificate Manager by its ID, including certificates that were imported, issued or discovered. Returns the certificate and its chain in PEM format, never the private key.
   The data source always reads the certificate with the ID you give it. Renewing a certificate creates a new certificate with a new ID, so check renewed_by_certificate_id and point id at latest_renewal_certificate_id when it is set. Revoked and expired certificates are returned too, so check status and not_after if your configuration needs an active certificate.
-  Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role or a role in the certificate's application.
+  Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role or a role in the certificate's application. Requires Infisical v0.154.3 or later.
 ---
 
 # infisical_cert_manager_certificate (Data Source)
@@ -14,7 +14,7 @@ Read an existing certificate in Certificate Manager by its ID, including certifi
 
 The data source always reads the certificate with the ID you give it. Renewing a certificate creates a new certificate with a new ID, so check `renewed_by_certificate_id` and point `id` at `latest_renewal_certificate_id` when it is set. Revoked and expired certificates are returned too, so check `status` and `not_after` if your configuration needs an active certificate.
 
-Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role or a role in the certificate's application.
+Only Machine Identity authentication is supported. The identity needs the Certificate Manager admin role or a role in the certificate's application. Requires Infisical v0.154.3 or later.
 
 ## Example Usage
 
@@ -45,7 +45,7 @@ data "infisical_cert_manager_certificate" "example" {
   lifecycle {
     postcondition {
       condition     = self.status == "active" && self.renewed_by_certificate_id == null && timecmp(self.not_after, plantimestamp()) > 0
-      error_message = "The certificate is revoked, renewed or expired. If it was renewed, set id to latest_renewal_certificate_id."
+      error_message = "The certificate is revoked, renewed or expired. If it was renewed, set id to latest_renewal_certificate_id. If that is null, the renewal was revoked, expired or is not readable by this identity."
     }
   }
 }
@@ -74,30 +74,40 @@ output "not_after" {
 
 - `alt_names` (List of String) The subject alternative names (SANs) of the certificate. Null if it has none.
 - `application_id` (String) The ID of the Certificate Manager application that the certificate belongs to. Null if it belongs to none.
-- `ca_id` (String) The ID of the Infisical certificate authority that issued the certificate. Null for imported and discovered certificates.
+- `ca_id` (String) The ID of the Infisical certificate authority that the certificate is linked to. This is usually the CA that issued it, but an imported certificate can also have one. Null if the certificate has no CA in Infisical.
 - `certificate` (String) The certificate in PEM format.
 - `certificate_chain` (String) The certificate chain in PEM format. Null if Infisical has no chain for the certificate.
 - `common_name` (String) The common name (CN) of the certificate.
 - `country` (String) The country (C) of the certificate subject.
+- `domain_components` (List of String) The domain components (DC) of the certificate subject. Null if it has none.
 - `extended_key_usages` (List of String) The extended key usages of the certificate, such as `server_auth` or `client_auth`. Null if it has none.
 - `fingerprint_sha256` (String) The SHA-256 fingerprint of the certificate, in uppercase hexadecimal pairs separated by colons.
 - `friendly_name` (String) The friendly name of the certificate.
 - `is_ca` (Boolean) Whether the certificate's basic constraints extension marks it as a CA certificate.
 - `key_algorithm` (String) The key algorithm of the certificate, such as `RSA_2048` or `EC_prime256v1`.
 - `key_usages` (List of String) The key usages of the certificate, such as `digital_signature` or `key_encipherment`. Null if it has none.
-- `latest_renewal_certificate_id` (String) The ID of the newest certificate in this certificate's renewal chain. Null if it has not been renewed.
+- `latest_renewal_certificate_id` (String) The ID of the newest renewal of this certificate that is still usable: active, not expired and readable by the identity. Null if there is none, even if the certificate was renewed. Requires Infisical v0.165.1 or later.
 - `locality` (String) The locality (L) of the certificate subject.
+- `metadata` (Attributes Set) Key-value pairs attached to the certificate, such as an owner or a cost center. Requires Infisical v0.158.7 or later. (see [below for nested schema](#nestedatt--metadata))
 - `not_after` (String) The end of the certificate's validity period, in RFC 3339 format.
 - `not_before` (String) The start of the certificate's validity period, in RFC 3339 format.
 - `order_id` (String) The ID of the certificate's order. The certificate and all of its renewals share it.
 - `organization` (String) The organization (O) of the certificate subject.
 - `ou` (String) The organizational unit (OU) of the certificate subject.
-- `profile_id` (String) The ID of the certificate profile that issued the certificate. Null if no profile issued it.
+- `profile_id` (String) The ID of the certificate profile that the certificate is linked to. This is usually the profile that issued it, but an imported certificate can also be attached to a profile. Null if it has no profile.
 - `province` (String) The state or province (ST) of the certificate subject.
 - `renewed_by_certificate_id` (String) The ID of the certificate that renewed this certificate. Null if it has not been renewed.
 - `renewed_from_certificate_id` (String) The ID of the certificate that this certificate renewed. Null if it is not a renewal.
 - `revoked_at` (String) When the certificate was revoked, in RFC 3339 format. Null if the certificate is not revoked.
-- `serial_number` (String) The serial number of the certificate, in lowercase hexadecimal.
+- `serial_number` (String) The serial number of the certificate, in hexadecimal.
 - `signature_algorithm` (String) The signature algorithm of the certificate, such as `RSA-SHA256`.
-- `source` (String) How the certificate got into Infisical: `issued`, `imported` or `discovered`.
+- `source` (String) How the certificate got into Infisical: `issued`, `imported` or `discovered`. Requires Infisical v0.158.3 or later; older versions do not report a source, so every certificate reads as `issued`.
 - `status` (String) The status of the certificate in Infisical: `active` or `revoked`. A renewed or expired certificate stays `active`, so check `renewed_by_certificate_id` and `not_after`.
+
+<a id="nestedatt--metadata"></a>
+### Nested Schema for `metadata`
+
+Read-Only:
+
+- `key` (String) The metadata key.
+- `value` (String) The metadata value.

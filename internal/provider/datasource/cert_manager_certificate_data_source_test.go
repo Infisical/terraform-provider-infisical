@@ -35,7 +35,7 @@ type fakeCertificateRoute struct {
 	body   string
 }
 
-// Mirrors GET /api/v1/cert-manager/certificates/:id and /:id/certificate in Infisical core (certificate-router.ts).
+// Mirrors GET /api/v1/cert-manager/certificates/:id and /:id/certificate in Infisical (certificate-router.ts).
 // Every other path is recorded and answered with 404, so tests can assert exactly which routes Read called.
 func certificateClient(t *testing.T, details, body fakeCertificateRoute) (*infisical.Client, *[]string) {
 	t.Helper()
@@ -136,12 +136,12 @@ func selfSignedPem(t *testing.T, withBasicConstraints, isCA bool) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
-// Shaped like core's response for an imported leaf: camelCase usages, the zero orderId,
-// and isCA and basicConstraints null because the certificate has no basic constraints extension.
+// Shaped like the Infisical response for an imported leaf: camelCase usages, and no basicConstraints
+// because the certificate has no basic constraints extension.
 const importedCertificateDetails = `{"certificate":{
 	"id":"11111111-1111-1111-1111-111111111111",
 	"projectId":"proj-1",
-	"orderId":"00000000-0000-0000-0000-000000000000",
+	"orderId":"22222222-2222-2222-2222-222222222222",
 	"status":"active",
 	"source":"imported",
 	"friendlyName":"Public edge cert",
@@ -154,7 +154,7 @@ const importedCertificateDetails = `{"certificate":{
 	"keyAlgorithm":"RSA_2048",
 	"signatureAlgorithm":"RSA-SHA256",
 	"keyUsages":["digitalSignature","keyEncipherment"],
-	"extendedKeyUsages":["serverAuth","clientAuth"],
+	"extendedKeyUsages":["serverAuth","clientAuth","smartCardLogon","anyExtendedKeyUsage"],
 	"subjectOrganization":"Example Inc",
 	"subjectCountry":"US",
 	"caId":null,
@@ -164,9 +164,6 @@ const importedCertificateDetails = `{"certificate":{
 	"renewedFromCertificateId":null,
 	"latestRenewalCertificateId":null,
 	"fingerprintSha256":"AB:CD",
-	"fingerprints":{"sha256":"AB:CD","sha1":"EF"},
-	"basicConstraints":null,
-	"isCA":null,
 	"hasPrivateKey":true,
 	"createdAt":"2026-01-01T00:00:00.000Z",
 	"updatedAt":"2026-01-01T00:00:00.000Z"
@@ -187,7 +184,11 @@ func TestCertManagerCertificateDataSourceReadMapsImportedCertificate(t *testing.
 		"friendly_name": {"Public edge cert", data.FriendlyName.ValueString()},
 		"common_name":   {"edge.example.com", data.CommonName.ValueString()},
 		"serial_number": {"0a1b2c", data.SerialNumber.ValueString()},
+		"not_before":    {"2026-01-01T00:00:00.000Z", data.NotBefore.ValueString()},
 		"not_after":     {"2027-01-01T00:00:00.000Z", data.NotAfter.ValueString()},
+		"order_id":      {"22222222-2222-2222-2222-222222222222", data.OrderId.ValueString()},
+		"key_algorithm": {"RSA_2048", data.KeyAlgorithm.ValueString()},
+		"signature_alg": {"RSA-SHA256", data.SignatureAlgorithm.ValueString()},
 		"organization":  {"Example Inc", data.Organization.ValueString()},
 		"fingerprint":   {"AB:CD", data.FingerprintSha256.ValueString()},
 		"certificate":   {leafPem, data.Certificate.ValueString()},
@@ -199,7 +200,6 @@ func TestCertManagerCertificateDataSourceReadMapsImportedCertificate(t *testing.
 	}
 
 	for name, isNull := range map[string]bool{
-		"order_id":                      data.OrderId.IsNull(),
 		"renewed_by_certificate_id":     data.RenewedByCertificateId.IsNull(),
 		"latest_renewal_certificate_id": data.LatestRenewalCertificateId.IsNull(),
 		"certificate_chain":             data.CertificateChain.IsNull(),
@@ -208,9 +208,10 @@ func TestCertManagerCertificateDataSourceReadMapsImportedCertificate(t *testing.
 		"profile_id":                    data.ProfileId.IsNull(),
 		"application_id":                data.ApplicationId.IsNull(),
 		"ou":                            data.OU.IsNull(),
+		"domain_components":             data.DomainComponents.IsNull(),
 	} {
 		if !isNull {
-			t.Errorf("%s must be null when the API returns null, nothing or the zero orderId", name)
+			t.Errorf("%s must be null when the API returns null or nothing", name)
 		}
 	}
 
@@ -225,12 +226,15 @@ func TestCertManagerCertificateDataSourceReadMapsImportedCertificate(t *testing.
 	if !slices.Equal(keyUsages, []string{"digital_signature", "key_encipherment"}) {
 		t.Errorf("key_usages must use the resource's snake_case values, got %v", keyUsages)
 	}
-	if !slices.Equal(extendedKeyUsages, []string{"server_auth", "client_auth"}) {
+	if !slices.Equal(extendedKeyUsages, []string{"server_auth", "client_auth", "smart_card_logon", "any_purpose"}) {
 		t.Errorf("extended_key_usages must use the resource's snake_case values, got %v", extendedKeyUsages)
 	}
 
 	if data.IsCA.IsNull() || data.IsCA.ValueBool() {
-		t.Errorf("is_ca must come from the PEM when core returns no CA flag, got %v", data.IsCA)
+		t.Errorf("is_ca must come from the PEM when Infisical returns no basicConstraints, got %v", data.IsCA)
+	}
+	if len(data.Metadata.Elements()) != 0 {
+		t.Errorf("metadata must be empty when the API returns none, got %v", data.Metadata)
 	}
 
 	if !slices.Equal(*paths, []string{testCertificatePath, testCertificatePath + "/certificate"}) {
@@ -240,7 +244,6 @@ func TestCertManagerCertificateDataSourceReadMapsImportedCertificate(t *testing.
 
 func TestCertManagerCertificateDataSourceReadExposesRenewals(t *testing.T) {
 	details := strings.NewReplacer(
-		`"orderId":"00000000-0000-0000-0000-000000000000"`, `"orderId":"22222222-2222-2222-2222-222222222222"`,
 		`"renewedByCertificateId":null`, `"renewedByCertificateId":"33333333-3333-3333-3333-333333333333"`,
 		`"renewedFromCertificateId":null`, `"renewedFromCertificateId":"55555555-5555-5555-5555-555555555555"`,
 		`"latestRenewalCertificateId":null`, `"latestRenewalCertificateId":"44444444-4444-4444-4444-444444444444"`,
@@ -276,7 +279,7 @@ func TestCertManagerCertificateDataSourceReadReturnsRevokedIssuedCertificate(t *
 		t.Errorf("unexpected status %q revoked_at %q", data.Status.ValueString(), data.RevokedAt.ValueString())
 	}
 	if data.Source.ValueString() != "issued" {
-		t.Errorf("a null source must read as issued, like core does, got %q", data.Source.ValueString())
+		t.Errorf("a null source must read as issued, like Infisical does, got %q", data.Source.ValueString())
 	}
 	if !data.AltNames.IsNull() || !data.KeyUsages.IsNull() {
 		t.Errorf("empty alt names and key usages must be null, like the resource, got %v and %v", data.AltNames, data.KeyUsages)
@@ -286,11 +289,59 @@ func TestCertManagerCertificateDataSourceReadReturnsRevokedIssuedCertificate(t *
 	}
 }
 
-// Core added the parsed subject columns later; older certificates only carry the subject object.
+func TestCertManagerCertificateDataSourceReadMapsLinkedIdsAndMetadata(t *testing.T) {
+	details := strings.NewReplacer(
+		`"source":"imported",`, ``,
+		`"caId":null`, `"caId":"66666666-6666-6666-6666-666666666666"`,
+		`"profileId":null`, `"profileId":"77777777-7777-7777-7777-777777777777"`,
+		`"applicationId":null`, `"applicationId":"88888888-8888-8888-8888-888888888888"`,
+		`"fingerprintSha256":"AB:CD",`, `"fingerprintSha256":"AB:CD","fingerprints":{"sha256":"12:34","sha1":"EF"},"basicConstraints":{"isCA":true},"subjectDomainComponents":"example, com","metadata":[{"key":"team","value":"edge"},{"key":"owner","value":"platform"}],`,
+	).Replace(importedCertificateDetails)
+	client, _ := certificateClient(t, fakeCertificateRoute{http.StatusOK, details}, bodyRoute(t, "PEM", nil))
+
+	data := stateModel(t, readCertificate(t, client))
+
+	checks := map[string][2]string{
+		"source":             {"issued", data.Source.ValueString()},
+		"ca_id":              {"66666666-6666-6666-6666-666666666666", data.CaId.ValueString()},
+		"profile_id":         {"77777777-7777-7777-7777-777777777777", data.ProfileId.ValueString()},
+		"application_id":     {"88888888-8888-8888-8888-888888888888", data.ApplicationId.ValueString()},
+		"fingerprint_sha256": {"12:34", data.FingerprintSha256.ValueString()},
+	}
+	for name, c := range checks {
+		if c[0] != c[1] {
+			t.Errorf("%s: expected %q, got %q", name, c[0], c[1])
+		}
+	}
+	if !data.IsCA.ValueBool() {
+		t.Errorf("is_ca must come from basicConstraints, got %v", data.IsCA)
+	}
+
+	ctx := context.Background()
+	var domainComponents []string
+	data.DomainComponents.ElementsAs(ctx, &domainComponents, false)
+	if !slices.Equal(domainComponents, []string{"example", "com"}) {
+		t.Errorf("unexpected domain_components %v", domainComponents)
+	}
+	var metadata []struct {
+		Key   string `tfsdk:"key"`
+		Value string `tfsdk:"value"`
+	}
+	data.Metadata.ElementsAs(ctx, &metadata, false)
+	got := map[string]string{}
+	for _, m := range metadata {
+		got[m.Key] = m.Value
+	}
+	if len(got) != 2 || got["team"] != "edge" || got["owner"] != "platform" {
+		t.Errorf("unexpected metadata %v", got)
+	}
+}
+
+// Infisical added the parsed subject columns later; older certificates only carry the subject object.
 func TestCertManagerCertificateDataSourceReadFallsBackToSubjectObject(t *testing.T) {
 	client, _ := certificateClient(t,
-		fakeCertificateRoute{http.StatusOK, `{"certificate":{"id":"11111111-1111-1111-1111-111111111111","projectId":"proj-1","status":"active","commonName":"legacy.example.com","serialNumber":"01","notBefore":"","notAfter":"","isCA":true,"subject":{"commonName":"legacy.example.com","organization":"Legacy Org","organizationalUnit":"Ops","country":"DE","state":"Berlin","locality":"Mitte"},"createdAt":"","updatedAt":""}}`},
-		bodyRoute(t, "PEM", nil),
+		fakeCertificateRoute{http.StatusOK, `{"certificate":{"id":"11111111-1111-1111-1111-111111111111","projectId":"proj-1","status":"active","commonName":"legacy.example.com","serialNumber":"01","notBefore":"","notAfter":"","isCA":null,"subject":{"commonName":"legacy.example.com","organization":"Legacy Org","organizationalUnit":"Ops","country":"DE","state":"Berlin","locality":"Mitte","domainComponents":["legacy","example"]},"createdAt":"","updatedAt":""}}`},
+		bodyRoute(t, selfSignedPem(t, true, true), nil),
 	)
 
 	data := stateModel(t, readCertificate(t, client))
@@ -299,8 +350,13 @@ func TestCertManagerCertificateDataSourceReadFallsBackToSubjectObject(t *testing
 	if !slices.Equal(got, []string{"Legacy Org", "Ops", "DE", "Berlin", "Mitte"}) {
 		t.Errorf("subject fields must fall back to the subject object, got %v", got)
 	}
+	var domainComponents []string
+	data.DomainComponents.ElementsAs(context.Background(), &domainComponents, false)
+	if !slices.Equal(domainComponents, []string{"legacy", "example"}) {
+		t.Errorf("domain_components must fall back to the subject object, got %v", domainComponents)
+	}
 	if !data.IsCA.ValueBool() {
-		t.Errorf("is_ca must come from the isCA column, got %v", data.IsCA)
+		t.Errorf("is_ca must come from the PEM, got %v", data.IsCA)
 	}
 }
 
@@ -367,28 +423,22 @@ func TestCertManagerCertificateDataSourceReadRequiresMachineIdentity(t *testing.
 }
 
 func TestIsCAFromPem(t *testing.T) {
+	unparsable := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not der")}))
 	cases := map[string]struct {
 		pem      string
-		expected *bool
+		expected bool
 	}{
-		"no basic constraints": {selfSignedPem(t, false, false), boolPtr(false)},
-		"ca":                   {selfSignedPem(t, true, true), boolPtr(true)},
-		"not a pem":            {"garbage", nil},
+		"no basic constraints": {selfSignedPem(t, false, false), false},
+		"ca":                   {selfSignedPem(t, true, true), true},
+		"not a pem":            {"garbage", false},
+		"unparsable":           {unparsable, false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			got := isCAFromPem(tc.pem)
-			if tc.expected == nil {
-				if !got.IsNull() {
-					t.Errorf("expected null, got %v", got)
-				}
-				return
-			}
-			if got.IsNull() || got.ValueBool() != *tc.expected {
-				t.Errorf("expected %v, got %v", *tc.expected, got)
+			if got.IsNull() || got.ValueBool() != tc.expected {
+				t.Errorf("expected %v, got %v", tc.expected, got)
 			}
 		})
 	}
 }
-
-func boolPtr(v bool) *bool { return &v }

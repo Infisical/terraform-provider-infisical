@@ -24,7 +24,7 @@ data "infisical_cert_manager_certificate" "example" {
   lifecycle {
     postcondition {
       condition     = self.status == "active" && self.renewed_by_certificate_id == null && timecmp(self.not_after, plantimestamp()) > 0
-      error_message = "The certificate is revoked, renewed or expired. If it was renewed, set id to latest_renewal_certificate_id."
+      error_message = "The certificate is revoked, renewed or expired. If it was renewed, set id to latest_renewal_certificate_id. If that is null, the renewal was revoked, expired or is not readable by this identity."
     }
   }
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
-	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -67,14 +66,6 @@ var (
 		"client_auth", "server_auth", "code_signing",
 		"email_protection", "ocsp_signing", "time_stamping",
 	}
-)
-
-var (
-	certificateMetadataAttrTypes = map[string]attr.Type{
-		"key":   types.StringType,
-		"value": types.StringType,
-	}
-	certificateMetadataElementType = types.ObjectType{AttrTypes: certificateMetadataAttrTypes}
 )
 
 var (
@@ -729,21 +720,21 @@ func (r *certManagerCertificateResource) populateCertificateDetails(ctx context.
 			}
 		}
 		if plan.Metadata.IsUnknown() {
-			plan.Metadata = types.SetNull(certificateMetadataElementType)
+			plan.Metadata = types.SetNull(pkgcertificate.MetadataElementType)
 		}
 		return
 	}
 
 	cert := certDetails.Certificate
 	if plan.Metadata.IsUnknown() {
-		plan.Metadata = certificateMetadataToSet(cert.Metadata)
+		plan.Metadata = pkgcertificate.MetadataToSet(cert.Metadata)
 	}
 	plan.Status = types.StringValue(cert.Status)
 	plan.OrderId = types.StringValue(cert.OrderId)
 	plan.CommonName = types.StringValue(cert.CommonName)
 	plan.KeyAlgorithm = types.StringValue(cert.KeyAlgorithm)
 	plan.SignatureAlgorithm = types.StringValue(cert.SignatureAlgorithm)
-	plan.AltNames = r.parseAltNames(ctx, cert.AltNames)
+	plan.AltNames = pkgcertificate.ParseAltNames(ctx, cert.AltNames)
 	plan.NotBefore = types.StringValue(cert.NotBefore)
 	plan.NotAfter = types.StringValue(cert.NotAfter)
 
@@ -844,53 +835,6 @@ func (r *certManagerCertificateResource) populateCertificateDetails(ctx context.
 			plan.TTL = types.StringNull()
 		}
 	}
-}
-
-func (r *certManagerCertificateResource) parseAltNames(ctx context.Context, altNames interface{}) types.List {
-	if altNames == nil {
-		return types.ListNull(types.StringType)
-	}
-
-	var altNamesStrings []string
-
-	switch v := altNames.(type) {
-	case []interface{}:
-		for _, item := range v {
-			switch itemVal := item.(type) {
-			case string:
-				altNamesStrings = append(altNamesStrings, itemVal)
-			case map[string]interface{}:
-				if value, ok := itemVal["value"].(string); ok {
-					altNamesStrings = append(altNamesStrings, value)
-				}
-			}
-		}
-	case []string:
-		altNamesStrings = v
-	case string:
-		if strings.Contains(v, ",") {
-			for _, part := range strings.Split(v, ",") {
-				if trimmed := strings.TrimSpace(part); trimmed != "" {
-					altNamesStrings = append(altNamesStrings, trimmed)
-				}
-			}
-		} else if v != "" {
-			altNamesStrings = []string{v}
-		}
-	}
-
-	if len(altNamesStrings) == 0 {
-		return types.ListNull(types.StringType)
-	}
-
-	altNamesList, diags := types.ListValueFrom(ctx, types.StringType, altNamesStrings)
-	if diags.HasError() {
-		tflog.Warn(ctx, "Failed to parse alt names list", map[string]interface{}{
-			"error": diags.Errors(),
-		})
-		return types.ListNull(types.StringType)
-	}
-	return altNamesList
 }
 
 func (r *certManagerCertificateResource) pollCertificateRequest(ctx context.Context, plan *certManagerCertificateResourceModel, certificateRequestId string, timeoutSeconds int64, diagnostics *diag.Diagnostics) {
@@ -1156,7 +1100,7 @@ func (r *certManagerCertificateResource) read(ctx context.Context, req resource.
 	}
 	state.CommonName = types.StringValue(cert.CommonName)
 
-	state.AltNames = r.parseAltNames(ctx, cert.AltNames)
+	state.AltNames = pkgcertificate.ParseAltNames(ctx, cert.AltNames)
 
 	state.SerialNumber = types.StringValue(cert.SerialNumber)
 	state.OrderId = types.StringValue(cert.OrderId)
@@ -1164,7 +1108,7 @@ func (r *certManagerCertificateResource) read(ctx context.Context, req resource.
 	state.NotAfter = types.StringValue(cert.NotAfter)
 	state.KeyAlgorithm = types.StringValue(cert.KeyAlgorithm)
 	state.SignatureAlgorithm = types.StringValue(cert.SignatureAlgorithm)
-	state.Metadata = certificateMetadataToSet(cert.Metadata)
+	state.Metadata = pkgcertificate.MetadataToSet(cert.Metadata)
 
 	if state.TTL.IsNull() || state.TTL.IsUnknown() {
 		if nb, err := time.Parse(time.RFC3339, cert.NotBefore); err == nil {

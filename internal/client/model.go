@@ -3767,7 +3767,6 @@ type Certificate struct {
 	Source                     string                       `json:"source,omitempty"`
 	RevokedAt                  string                       `json:"revokedAt,omitempty"`
 	FingerprintSha256          string                       `json:"fingerprintSha256,omitempty"`
-	IsCA                       *bool                        `json:"isCA,omitempty"`
 	Subject                    *CertificateSubject          `json:"subject,omitempty"`
 	Fingerprints               *CertificateFingerprints     `json:"fingerprints,omitempty"`
 	CreatedAt                  string                       `json:"createdAt"`
@@ -3775,11 +3774,12 @@ type Certificate struct {
 }
 
 type CertificateSubject struct {
-	Organization       string `json:"organization,omitempty"`
-	OrganizationalUnit string `json:"organizationalUnit,omitempty"`
-	Country            string `json:"country,omitempty"`
-	State              string `json:"state,omitempty"`
-	Locality           string `json:"locality,omitempty"`
+	Organization       string   `json:"organization,omitempty"`
+	OrganizationalUnit string   `json:"organizationalUnit,omitempty"`
+	Country            string   `json:"country,omitempty"`
+	State              string   `json:"state,omitempty"`
+	Locality           string   `json:"locality,omitempty"`
+	DomainComponents   []string `json:"domainComponents,omitempty"`
 }
 
 type CertificateFingerprints struct {
