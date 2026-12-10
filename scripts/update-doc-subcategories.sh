@@ -155,6 +155,10 @@ for file in "$DOCS_DIR/data-sources/"*.md; do
         kms_key_public_key)
             update_subcategory "$file" "KMS";;
 
+        # Certificate Management
+        cert_manager_*)
+            update_subcategory "$file" "Certificate Management";;
+
         # Gateways
         gateway)
             update_subcategory "$file" "Gateways";;

@@ -276,22 +276,6 @@ func certificateMetadataFromSet(ctx context.Context, set types.Set, diagnostics 
 }
 
 // Infisical does not stop a certificate from holding the same pair twice, and a set cannot hold duplicates.
-func certificateMetadataToSet(metadata []infisical.MetaEntry) types.Set {
-	elements := make([]attr.Value, 0, len(metadata))
-	seen := make(map[infisical.MetaEntry]bool, len(metadata))
-	for _, entry := range metadata {
-		if seen[entry] {
-			continue
-		}
-		seen[entry] = true
-		elements = append(elements, types.ObjectValueMust(certificateMetadataAttrTypes, map[string]attr.Value{
-			"key":   types.StringValue(entry.Key),
-			"value": types.StringValue(entry.Value),
-		}))
-	}
-	return types.SetValueMust(certificateMetadataElementType, elements)
-}
-
 func certificateIssuanceFailed(diagnostics diag.Diagnostics) bool {
 	for _, d := range diagnostics.Errors() {
 		if d.Summary() == "Certificate issuance failed" {

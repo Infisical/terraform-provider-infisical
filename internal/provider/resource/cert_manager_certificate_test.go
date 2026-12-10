@@ -19,6 +19,7 @@ import (
 	"time"
 
 	infisical "terraform-provider-infisical/internal/client"
+	pkgcertificate "terraform-provider-infisical/internal/pkg/certificate"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -117,7 +118,7 @@ func fieldCertModel() certManagerCertificateResourceModel {
 		RevokeOnDestroy:              types.BoolValue(false),
 		RevocationReason:             types.StringValue("unspecified"),
 		DeleteOnDestroy:              types.BoolValue(false),
-		Metadata:                     types.SetNull(certificateMetadataElementType),
+		Metadata:                     types.SetNull(pkgcertificate.MetadataElementType),
 		Id:                           types.StringValue("cert-old"),
 		OrderId:                      types.StringValue("order-1"),
 		CertificateRequestId:         types.StringValue("req-old"),
