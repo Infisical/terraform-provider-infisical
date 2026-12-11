@@ -31,11 +31,13 @@ data "infisical_secrets" "backend-secrets" {
 }
 
 output "all-project-secrets" {
-  value = data.infisical_secrets.backend-secrets
+  value     = data.infisical_secrets.backend-secrets
+  sensitive = true
 }
 
 output "single-secret" {
-  value = data.infisical_secrets.backend-secrets.secrets["SECRET-NAME"]
+  value     = data.infisical_secrets.backend-secrets.secrets["SECRET-NAME"]
+  sensitive = true
 }
 ```
 
