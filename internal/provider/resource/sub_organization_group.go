@@ -5,21 +5,16 @@ import (
 	"errors"
 	"fmt"
 	infisical "terraform-provider-infisical/internal/client"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 )
 
 var (
@@ -39,19 +34,12 @@ type subOrganizationGroupResource struct {
 }
 
 type subOrganizationGroupResourceModel struct {
-	MembershipID   types.String               `tfsdk:"membership_id"`
-	OrganizationID types.String               `tfsdk:"organization_id"`
-	GroupID        types.String               `tfsdk:"group_id"`
-	GroupSlug      types.String               `tfsdk:"group_slug"`
-	GroupName      types.String               `tfsdk:"group_name"`
-	Roles          []subOrganizationGroupRole `tfsdk:"roles"`
-}
-
-type subOrganizationGroupRole struct {
-	RoleSlug                 types.String `tfsdk:"role_slug"`
-	IsTemporary              types.Bool   `tfsdk:"is_temporary"`
-	TemporaryRange           types.String `tfsdk:"temporary_range"`
-	TemporaryAccessStartTime types.String `tfsdk:"temporary_access_start_time"`
+	MembershipID   types.String                    `tfsdk:"membership_id"`
+	OrganizationID types.String                    `tfsdk:"organization_id"`
+	GroupID        types.String                    `tfsdk:"group_id"`
+	GroupSlug      types.String                    `tfsdk:"group_slug"`
+	GroupName      types.String                    `tfsdk:"group_name"`
+	Roles          []subOrganizationMembershipRole `tfsdk:"roles"`
 }
 
 func (r *subOrganizationGroupResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -95,33 +83,7 @@ func (r *subOrganizationGroupResource) Schema(_ context.Context, _ resource.Sche
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
-			"roles": schema.SetNestedAttribute{
-				Description: "The organization roles assigned to the group within the sub-organization. At least one role must be permanent.",
-				Required:    true,
-				Validators:  []validator.Set{setvalidator.SizeAtLeast(1)},
-				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"role_slug": schema.StringAttribute{
-							Description: "The slug of the organization role, e.g. `admin`, `member`, `no-access`, or the slug of a custom role of the sub-organization.",
-							Required:    true,
-						},
-						"is_temporary": schema.BoolAttribute{
-							Description: "Flag to indicate the assigned role is temporary or not. When is_temporary is true, temporary_access_start_time is required.",
-							Optional:    true,
-							Computed:    true,
-							Default:     booldefault.StaticBool(false),
-						},
-						"temporary_range": schema.StringAttribute{
-							Description: "TTL for the temporary time. Eg: 1m, 1h, 1d. Default: 1h",
-							Optional:    true,
-						},
-						"temporary_access_start_time": schema.StringAttribute{
-							Description: "ISO time for which temporary access should begin. This is in the format YYYY-MM-DDTHH:MM:SSZ e.g. 2024-09-19T12:43:13Z",
-							Optional:    true,
-						},
-					},
-				},
-			},
+			"roles": subOrganizationRolesAttribute("The organization roles assigned to the group within the sub-organization. At least one role must be permanent."),
 		},
 	}
 }
@@ -139,54 +101,7 @@ func (r *subOrganizationGroupResource) ConfigValidators(_ context.Context) []res
 // so state would keep them while every refresh clears them and the plan never settles. The API
 // also refuses a role set with no permanent role, and that's better caught here than as a 400 at apply.
 func (r *subOrganizationGroupResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var roles types.Set
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("roles"), &roles)...)
-	if resp.Diagnostics.HasError() || roles.IsNull() || roles.IsUnknown() {
-		return
-	}
-
-	hasPermanentRole := false
-	// A role whose is_temporary isn't known yet might turn out permanent, so hold off on that check.
-	undecided := false
-	for _, element := range roles.Elements() {
-		object, ok := element.(types.Object)
-		if !ok || object.IsUnknown() || object.IsNull() {
-			undecided = true
-			continue
-		}
-
-		var role subOrganizationGroupRole
-		resp.Diagnostics.Append(object.As(ctx, &role, basetypes.ObjectAsOptions{})...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		if role.IsTemporary.IsUnknown() {
-			undecided = true
-			continue
-		}
-
-		rolePath := path.Root("roles").AtSetValue(element)
-		if role.IsTemporary.ValueBool() {
-			if role.TemporaryAccessStartTime.IsNull() {
-				resp.Diagnostics.AddAttributeError(
-					rolePath,
-					"Field temporary_access_start_time is required for temporary roles",
-					fmt.Sprintf("Must provide valid ISO timestamp (YYYY-MM-DDTHH:MM:SSZ) for field temporary_access_start_time, role %s", role.RoleSlug.ValueString()),
-				)
-			}
-			continue
-		}
-
-		hasPermanentRole = true
-		if isKnownAndSet(role.TemporaryRange) || isKnownAndSet(role.TemporaryAccessStartTime) {
-			resp.Diagnostics.AddAttributeError(rolePath, permanentRoleTemporaryFieldsSummary, permanentRoleTemporaryFieldsDetail(role))
-		}
-	}
-
-	// An empty set is already reported by the SizeAtLeast validator.
-	if !hasPermanentRole && !undecided && len(roles.Elements()) > 0 {
-		resp.Diagnostics.AddAttributeError(path.Root("roles"), noPermanentRoleSummary, noPermanentRoleDetail)
-	}
+	validateSubOrganizationRolesConfig(ctx, req.Config, &resp.Diagnostics, subOrgMemberGroup)
 }
 
 // group_slug can't simply RequiresReplace: a slug renamed in the root organization drifts from
@@ -238,21 +153,6 @@ func (r *subOrganizationGroupResource) ModifyPlan(ctx context.Context, req resou
 	)
 }
 
-func isKnownAndSet(value types.String) bool {
-	return !value.IsNull() && !value.IsUnknown()
-}
-
-const permanentRoleTemporaryFieldsSummary = "Temporary fields set on a permanent role"
-
-const (
-	noPermanentRoleSummary = "Group must have at least one permanent role"
-	noPermanentRoleDetail  = "Every role is temporary. The sub-organization requires at least one role with is_temporary = false."
-)
-
-func permanentRoleTemporaryFieldsDetail(role subOrganizationGroupRole) string {
-	return fmt.Sprintf("Role %s isn't temporary, so temporary_range and temporary_access_start_time do nothing. Set is_temporary = true or remove them.", role.RoleSlug.ValueString())
-}
-
 func (r *subOrganizationGroupResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	if req.ProviderData == nil {
 		return
@@ -268,112 +168,6 @@ func (r *subOrganizationGroupResource) Configure(_ context.Context, req resource
 	}
 
 	r.client = client
-}
-
-func buildSubOrganizationGroupRoles(roles []subOrganizationGroupRole) ([]infisical.OrgGroupMembershipRoleRequest, diag.Diagnostics) {
-	var diags diag.Diagnostics
-	requestRoles := make([]infisical.OrgGroupMembershipRoleRequest, 0, len(roles))
-
-	hasPermanentRole := false
-	for _, role := range roles {
-		requestRole := infisical.OrgGroupMembershipRoleRequest{
-			Role:        role.RoleSlug.ValueString(),
-			IsTemporary: role.IsTemporary.ValueBool(),
-		}
-		if !requestRole.IsTemporary {
-			hasPermanentRole = true
-		}
-
-		if !requestRole.IsTemporary && (!role.TemporaryRange.IsNull() || !role.TemporaryAccessStartTime.IsNull()) {
-			diags.AddError(permanentRoleTemporaryFieldsSummary, permanentRoleTemporaryFieldsDetail(role))
-			continue
-		}
-
-		if requestRole.IsTemporary {
-			if role.TemporaryAccessStartTime.ValueString() == "" {
-				diags.AddError(
-					"Field temporary_access_start_time is required for temporary roles",
-					fmt.Sprintf("Must provide valid ISO timestamp (YYYY-MM-DDTHH:MM:SSZ) for field temporary_access_start_time, role %s", role.RoleSlug.ValueString()),
-				)
-				continue
-			}
-
-			startTime, err := time.Parse(time.RFC3339, role.TemporaryAccessStartTime.ValueString())
-			if err != nil {
-				diags.AddError(
-					"Error parsing field temporary_access_start_time",
-					fmt.Sprintf("Must provide valid ISO timestamp for field temporary_access_start_time %s, role %s", role.TemporaryAccessStartTime.ValueString(), role.RoleSlug.ValueString()),
-				)
-				continue
-			}
-
-			requestRole.TemporaryMode = TEMPORARY_MODE_RELATIVE
-			requestRole.TemporaryRange = role.TemporaryRange.ValueString()
-			if requestRole.TemporaryRange == "" {
-				requestRole.TemporaryRange = TEMPORARY_RANGE_DEFAULT
-			}
-			// The API only takes UTC, an offset like +02:00 gets a 422.
-			startTime = startTime.UTC()
-			requestRole.TemporaryAccessStartTime = &startTime
-		}
-
-		requestRoles = append(requestRoles, requestRole)
-	}
-
-	if !hasPermanentRole {
-		diags.AddError(noPermanentRoleSummary, noPermanentRoleDetail)
-	}
-
-	return requestRoles, diags
-}
-
-// Keeps the user's form for values the API fills in or reformats (default range, start time
-// offset), otherwise every plan shows drift.
-func subOrganizationGroupRolesFromAPI(apiRoles []infisical.OrgGroupMembershipRole, priorRoles []subOrganizationGroupRole) []subOrganizationGroupRole {
-	priorBySlug := make(map[string]subOrganizationGroupRole, len(priorRoles))
-	for _, role := range priorRoles {
-		priorBySlug[role.RoleSlug.ValueString()] = role
-	}
-
-	roles := make([]subOrganizationGroupRole, 0, len(apiRoles))
-	for _, apiRole := range apiRoles {
-		roleSlug := apiRole.Role
-		if apiRole.CustomRoleSlug != nil && *apiRole.CustomRoleSlug != "" {
-			roleSlug = *apiRole.CustomRoleSlug
-		}
-
-		role := subOrganizationGroupRole{
-			RoleSlug:                 types.StringValue(roleSlug),
-			IsTemporary:              types.BoolValue(apiRole.IsTemporary),
-			TemporaryRange:           types.StringNull(),
-			TemporaryAccessStartTime: types.StringNull(),
-		}
-
-		if apiRole.IsTemporary {
-			prior, hasPrior := priorBySlug[roleSlug]
-
-			if apiRole.TemporaryRange != nil {
-				role.TemporaryRange = types.StringValue(*apiRole.TemporaryRange)
-				if hasPrior && prior.TemporaryRange.IsNull() && *apiRole.TemporaryRange == TEMPORARY_RANGE_DEFAULT {
-					role.TemporaryRange = types.StringNull()
-				}
-			}
-
-			if apiRole.TemporaryAccessStartTime != nil {
-				role.TemporaryAccessStartTime = types.StringValue(apiRole.TemporaryAccessStartTime.UTC().Format(time.RFC3339))
-				if hasPrior {
-					priorStart, err := time.Parse(time.RFC3339, prior.TemporaryAccessStartTime.ValueString())
-					if err == nil && priorStart.Equal(*apiRole.TemporaryAccessStartTime) {
-						role.TemporaryAccessStartTime = prior.TemporaryAccessStartTime
-					}
-				}
-			}
-		}
-
-		roles = append(roles, role)
-	}
-
-	return roles
 }
 
 func setSubOrganizationGroupComputed(model *subOrganizationGroupResourceModel, membership infisical.OrgGroupMembership) {
@@ -401,11 +195,6 @@ func nativeGroupError(diags *diag.Diagnostics, groupRef string) {
 	)
 }
 
-var (
-	errProviderScopedToGroupOrg = errors.New("provider is scoped to the organization that owns the group")
-	errProviderScopedToOtherOrg = errors.New("provider is scoped to a different sub-organization")
-)
-
 // Returns the membership and the ID of the organization the session is on. expectedOrgID is the
 // sub-organization recorded in state, empty when there's nothing to compare against yet.
 func (r *subOrganizationGroupResource) getLinkedMembership(groupID, expectedOrgID string) (infisical.OrgGroupMembership, string, error) {
@@ -415,25 +204,13 @@ func (r *subOrganizationGroupResource) getLinkedMembership(groupID, expectedOrgI
 	}
 
 	membership, err := r.client.GetOrgGroupMembership(groupID)
-	if err != nil {
-		if errors.Is(err, infisical.ErrNotFound) && expectedOrgID != "" && sessionOrgID != expectedOrgID {
-			return membership, sessionOrgID, errProviderScopedToOtherOrg
-		}
-		return membership, sessionOrgID, err
-	}
-	if membership.Group.OrgID == sessionOrgID {
-		return membership, sessionOrgID, errProviderScopedToGroupOrg
-	}
-	if expectedOrgID != "" && sessionOrgID != expectedOrgID {
-		return membership, sessionOrgID, errProviderScopedToOtherOrg
-	}
-	return membership, sessionOrgID, nil
+	return membership, sessionOrgID, subOrganizationLinkScopeError(sessionOrgID, expectedOrgID, membership.Group.OrgID, err)
 }
 
 // Reports a membership lookup that landed in the wrong organization. False for any other error.
 func reportScopeError(diags *diag.Diagnostics, err error, model subOrganizationGroupResourceModel) bool {
 	switch {
-	case errors.Is(err, errProviderScopedToGroupOrg):
+	case errors.Is(err, errProviderScopedToMemberOrg):
 		diags.AddError(
 			"Provider is not scoped to the sub-organization",
 			fmt.Sprintf("Group %s belongs to the organization the provider is scoped to, so the membership found there is the group's own, not the sub-organization link this resource manages. Scope the provider to the sub-organization the group was linked into, through auth.organization_slug or a token minted for it.", model.GroupID.ValueString()),
@@ -486,7 +263,7 @@ func (r *subOrganizationGroupResource) Create(ctx context.Context, req resource.
 		return
 	}
 
-	roles, diags := buildSubOrganizationGroupRoles(plan.Roles)
+	roles, diags := buildSubOrganizationRoles(subOrgMemberGroup, plan.Roles)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -590,7 +367,7 @@ func (r *subOrganizationGroupResource) Read(ctx context.Context, req resource.Re
 
 	setSubOrganizationGroupComputed(&state, membership)
 	state.OrganizationID = types.StringValue(sessionOrgID)
-	state.Roles = subOrganizationGroupRolesFromAPI(membership.Roles, state.Roles)
+	state.Roles = subOrganizationRolesFromAPI(membership.Roles, state.Roles)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -616,7 +393,7 @@ func (r *subOrganizationGroupResource) Update(ctx context.Context, req resource.
 		return
 	}
 
-	roles, diags := buildSubOrganizationGroupRoles(plan.Roles)
+	roles, diags := buildSubOrganizationRoles(subOrgMemberGroup, plan.Roles)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return

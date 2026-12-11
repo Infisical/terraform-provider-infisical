@@ -4765,7 +4765,8 @@ type OrgGroupMembershipGroup struct {
 	OrgID string `json:"orgId"`
 }
 
-type OrgGroupMembershipRole struct {
+// Shared by the group and identity links, the API uses one role shape for both.
+type OrgMembershipRole struct {
 	ID                       string     `json:"id"`
 	Role                     string     `json:"role"`
 	CustomRoleID             *string    `json:"customRoleId"`
@@ -4778,14 +4779,14 @@ type OrgGroupMembershipRole struct {
 }
 
 type OrgGroupMembership struct {
-	ID      string                   `json:"id"`
-	GroupID string                   `json:"groupId"`
-	Group   OrgGroupMembershipGroup  `json:"group"`
-	Roles   []OrgGroupMembershipRole `json:"roles"`
+	ID      string                  `json:"id"`
+	GroupID string                  `json:"groupId"`
+	Group   OrgGroupMembershipGroup `json:"group"`
+	Roles   []OrgMembershipRole     `json:"roles"`
 }
 
 // The API rejects temporary fields on a permanent role, even empty ones, so they're omitted.
-type OrgGroupMembershipRoleRequest struct {
+type OrgMembershipRoleRequest struct {
 	Role                     string     `json:"role"`
 	IsTemporary              bool       `json:"isTemporary"`
 	TemporaryMode            string     `json:"temporaryMode,omitempty"`
@@ -4794,13 +4795,13 @@ type OrgGroupMembershipRoleRequest struct {
 }
 
 type CreateOrgGroupMembershipRequest struct {
-	GroupID string                          `json:"-"`
-	Roles   []OrgGroupMembershipRoleRequest `json:"roles"`
+	GroupID string                     `json:"-"`
+	Roles   []OrgMembershipRoleRequest `json:"roles"`
 }
 
 type UpdateOrgGroupMembershipRequest struct {
-	GroupID string                          `json:"-"`
-	Roles   []OrgGroupMembershipRoleRequest `json:"roles"`
+	GroupID string                     `json:"-"`
+	Roles   []OrgMembershipRoleRequest `json:"roles"`
 }
 
 type OrgGroupMembershipResponse struct {
@@ -4810,6 +4811,34 @@ type OrgGroupMembershipResponse struct {
 type ListOrgGroupMembershipsResponse struct {
 	GroupMemberships []OrgGroupMembership `json:"groupMemberships"`
 	TotalCount       int                  `json:"totalCount"`
+}
+
+// Sub-org identity links
+
+type OrgIdentityMembershipIdentity struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	OrgID string `json:"orgId"`
+}
+
+type OrgIdentityMembership struct {
+	ID       string                        `json:"id"`
+	Identity OrgIdentityMembershipIdentity `json:"identity"`
+	Roles    []OrgMembershipRole           `json:"roles"`
+}
+
+type CreateOrgIdentityMembershipRequest struct {
+	IdentityID string                     `json:"-"`
+	Roles      []OrgMembershipRoleRequest `json:"roles"`
+}
+
+type UpdateOrgIdentityMembershipRequest struct {
+	IdentityID string                     `json:"-"`
+	Roles      []OrgMembershipRoleRequest `json:"roles"`
+}
+
+type OrgIdentityMembershipResponse struct {
+	IdentityMembership OrgIdentityMembership `json:"identityMembership"`
 }
 
 type IdentityTlsCertAuth struct {
