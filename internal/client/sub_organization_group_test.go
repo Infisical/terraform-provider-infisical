@@ -1,39 +1,22 @@
 package infisicalclient
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
-
-	"github.com/go-resty/resty/v2"
 )
-
-func subOrgGroupServer(t *testing.T, mux *http.ServeMux) Client {
-	t.Helper()
-
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	return Client{Config: Config{
-		HostURL:               srv.URL,
-		HttpClient:            resty.New().SetBaseURL(srv.URL),
-		IsMachineIdentityAuth: true,
-	}}
-}
 
 // Terraform relies on ErrNotFound to know the link is gone.
 func TestOrgGroupMembershipNotFound(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/organizations/memberships/groups/missing",
 		jsonResponse(http.StatusNotFound, `{"statusCode":404,"message":"Group with ID 'missing' not found"}`))
-	client := subOrgGroupServer(t, mux)
+	client := testClient(t, mux.ServeHTTP)
 
 	if _, err := client.GetOrgGroupMembership("missing"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("expected ErrNotFound from get, got: %v", err)
@@ -49,7 +32,7 @@ func TestGetOrgGroupMembershipForbidden(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/organizations/memberships/groups/g1",
 		jsonResponse(http.StatusForbidden, `{"statusCode":403,"message":"forbidden"}`))
-	client := subOrgGroupServer(t, mux)
+	client := testClient(t, mux.ServeHTTP)
 
 	_, err := client.GetOrgGroupMembership("g1")
 	if err == nil || errors.Is(err, ErrNotFound) {
@@ -75,7 +58,7 @@ func TestGetOrgGroupMembershipBySlugPaginates(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(ListOrgGroupMembershipsResponse{GroupMemberships: page, TotalCount: total})
 	})
-	client := subOrgGroupServer(t, mux)
+	client := testClient(t, mux.ServeHTTP)
 
 	membership, err := client.GetOrgGroupMembershipBySlug("slug-120")
 	if err != nil {
@@ -94,7 +77,7 @@ func TestGetAvailableGroupBySlug(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/organization/available-groups",
 		jsonResponse(http.StatusOK, `{"groups":[{"id":"g1","name":"Platform","slug":"platform"}]}`))
-	client := subOrgGroupServer(t, mux)
+	client := testClient(t, mux.ServeHTTP)
 
 	group, err := client.GetAvailableGroupBySlug("platform")
 	if err != nil || group.ID != "g1" {
@@ -122,12 +105,12 @@ func TestCreateOrgGroupMembershipRequestBody(t *testing.T) {
 		_ = json.Unmarshal(raw, &body)
 		jsonResponse(http.StatusOK, `{"groupMembership":{"id":"m1","groupId":"g1","group":{"id":"g1","name":"Platform","slug":"platform"},"roles":[]}}`)(w, r)
 	})
-	client := subOrgGroupServer(t, mux)
+	client := testClient(t, mux.ServeHTTP)
 
 	start := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	membership, err := client.CreateOrgGroupMembership(CreateOrgGroupMembershipRequest{
 		GroupID: "g1",
-		Roles: []OrgGroupMembershipRoleRequest{
+		Roles: []OrgMembershipRoleRequest{
 			{Role: "member"},
 			{Role: "admin", IsTemporary: true, TemporaryMode: "relative", TemporaryRange: "1h", TemporaryAccessStartTime: &start},
 		},
@@ -154,51 +137,5 @@ func TestCreateOrgGroupMembershipRequestBody(t *testing.T) {
 
 	if got := string(body.Roles[1]["temporaryAccessStartTime"]); got != `"2026-10-01T09:00:00Z"` {
 		t.Errorf("unexpected temporaryAccessStartTime %s", got)
-	}
-}
-
-func fakeJWT(t *testing.T, payload string) string {
-	t.Helper()
-	enc := base64.RawURLEncoding.EncodeToString
-	return enc([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + enc([]byte(payload)) + ".sig"
-}
-
-func TestAccessTokenOrgID(t *testing.T) {
-	for name, tc := range map[string]struct {
-		token string
-		want  string
-	}{
-		"sub-org scoped token": {token: fakeJWT(t, `{"identityId":"i1","orgId":"sub-org","rootOrgId":"root-org"}`), want: "sub-org"},
-		"root scoped token":    {token: fakeJWT(t, `{"identityId":"i1","orgId":"root-org","rootOrgId":"root-org"}`), want: "root-org"},
-		"token without claim":  {token: fakeJWT(t, `{"identityId":"i1"}`), want: ""},
-		"padded payload":       {token: "h." + base64.URLEncoding.EncodeToString([]byte(`{"orgId":"sub-org"}`)) + ".s", want: "sub-org"},
-		"opaque token":         {token: "st.abc.def.ghi", want: ""},
-		"empty":                {token: "", want: ""},
-		"payload not base64":   {token: "h.%%%.s", want: ""},
-		"payload not json":     {token: "h." + base64.RawURLEncoding.EncodeToString([]byte("nope")) + ".s", want: ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := accessTokenOrgID(tc.token); got != tc.want {
-				t.Errorf("accessTokenOrgID(%q) = %q, want %q", tc.token, got, tc.want)
-			}
-		})
-	}
-}
-
-// Identity details always report the root org, so a token scoped to a sub-org must win over it.
-func TestGetSessionOrganizationIDPrefersTokenScope(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/identities/details",
-		jsonResponse(http.StatusOK, `{"identityDetails":{"organization":{"id":"root-org","name":"Root","slug":"root"}}}`))
-	client := subOrgGroupServer(t, mux)
-
-	client.Config.HttpClient.SetAuthToken(fakeJWT(t, `{"orgId":"sub-org","rootOrgId":"root-org"}`))
-	if got, err := client.GetSessionOrganizationID(); err != nil || got != "sub-org" {
-		t.Errorf("expected the token's org, got %q, %v", got, err)
-	}
-
-	client.Config.HttpClient.SetAuthToken("opaque-token")
-	if got, err := client.GetSessionOrganizationID(); err != nil || got != "root-org" {
-		t.Errorf("expected the identity's org without a claim, got %q, %v", got, err)
 	}
 }

@@ -1,6 +1,11 @@
 package infisicalclient
 
-import "fmt"
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
 
 // GetOrganizationBySlug resolves an organization by slug. It checks the identity's own org, then scans sub-orgs of its
 // root. ErrNotFound is returned only when both lookups succeed and neither matches.
@@ -52,4 +57,51 @@ func (client Client) GetOrganizationBySlug(slug string) (Organization, error) {
 	}
 
 	return Organization{}, ErrNotFound
+}
+
+// The org the API scopes this session's calls to. The access token's orgId claim is the source of
+// truth: a token minted for a sub-org carries that sub-org whether it came from a login with
+// auth.organization_slug or was handed in through auth.token. Tokens without the claim fall back
+// to resolving auth.organization_slug, then to the identity's own org.
+func (client Client) GetSessionOrganizationID() (string, error) {
+	if orgID := accessTokenOrgID(client.Config.HttpClient.Token); orgID != "" {
+		return orgID, nil
+	}
+
+	if client.Config.OrganizationSlug == "" {
+		details, err := client.GetIdentityDetails()
+		if err != nil {
+			return "", err
+		}
+		return details.IdentityDetails.Organization.ID, nil
+	}
+
+	organization, err := client.GetOrganizationBySlug(client.Config.OrganizationSlug)
+	if err != nil {
+		return "", err
+	}
+	return organization.ID, nil
+}
+
+// Reads the orgId claim out of a machine identity access token without verifying it. The API
+// verifies the signature on every call; this only mirrors which org it scopes those calls to.
+// Empty for anything that isn't a JWT carrying the claim.
+func accessTokenOrgID(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return ""
+	}
+
+	var claims struct {
+		OrgID string `json:"orgId"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return ""
+	}
+	return claims.OrgID
 }
