@@ -53,6 +53,7 @@ const (
 	AppConnectionAppSpacelift             AppConnectionApp = "spacelift"
 	AppConnectionAppLiteLLM               AppConnectionApp = "litellm"
 	AppConnectionAppADCS                  AppConnectionApp = "adcs"
+	AppConnectionAppOpenRouter            AppConnectionApp = "open-router"
 )
 
 const (
