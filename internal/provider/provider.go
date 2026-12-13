@@ -566,6 +566,7 @@ func (p *infisicalProvider) Resources(_ context.Context) []func() resource.Resou
 		secretRotationResource.NewSecretRotationAuth0ClientSecretResource,
 		secretRotationResource.NewSecretRotationLiteLLMApiKeyResource,
 		secretRotationResource.NewSecretRotationGcpServiceAccountKeyResource,
+		secretRotationResource.NewSecretRotationCloudflareApiTokenResource,
 		secretValidationRuleResource.NewSecretValidationRuleStaticSecretsResource,
 		secretValidationRuleResource.NewSecretValidationRuleDynamicSecretsResource,
 		secretValidationRuleResource.NewSecretValidationRuleSecretRotationsResource,
