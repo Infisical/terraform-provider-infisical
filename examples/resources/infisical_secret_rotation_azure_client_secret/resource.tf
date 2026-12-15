@@ -24,6 +24,8 @@ resource "infisical_secret_rotation_azure_client_secret" "azure-client-secret" {
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   parameters = {
     object_id = "<azure-app-id>"
     client_id = "<azure-app-client-id>"

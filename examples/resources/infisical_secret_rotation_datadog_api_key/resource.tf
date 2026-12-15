@@ -24,6 +24,8 @@ resource "infisical_secret_rotation_datadog_api_key" "datadog-api-key" {
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   parameters = {
     name = "<datadog-api-key-name>"
   }

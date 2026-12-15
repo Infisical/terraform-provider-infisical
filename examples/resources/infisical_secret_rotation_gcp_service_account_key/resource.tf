@@ -24,6 +24,8 @@ resource "infisical_secret_rotation_gcp_service_account_key" "gcp-service-accoun
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   parameters = {
     service_account_email = "my-app@my-project.iam.gserviceaccount.com"
   }

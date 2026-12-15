@@ -40,6 +40,8 @@ resource "infisical_secret_rotation_ldap_password" "example" {
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   auto_rotation_enabled = true
   rotation_interval     = 30 # days
 
@@ -98,6 +100,7 @@ resource "infisical_secret_rotation_ldap_password" "example" {
 - `description` (String) The description of the secret rotation.
 - `rotate_at_utc` (Attributes) At which UTC time the rotation should occur. (see [below for nested schema](#nestedatt--rotate_at_utc))
 - `rotation_interval` (Number) How many days to wait between each rotation.
+- `rotation_version` (Number) Increment this value to rotate the generated credentials on the next apply. Setting it for the first time on an existing rotation (including after an import) also triggers a rotation. Creating a rotation does not trigger an extra rotation. The value cannot decrease. The machine identity needs the Rotate Secrets permission on the rotation.
 - `temporary_parameters` (Attributes) Temporary parameters to modify how secrets are rotated. (see [below for nested schema](#nestedatt--temporary_parameters))
 
 ### Read-Only
