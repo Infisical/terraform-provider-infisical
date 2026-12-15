@@ -3137,6 +3137,15 @@ type DeleteSecretRotationResponse struct {
 	SecretRotation SecretRotation `json:"secretRotation"`
 }
 
+type RotateSecretRotationRequest struct {
+	Provider SecretRotationProvider
+	ID       string
+}
+
+type RotateSecretRotationResponse struct {
+	SecretRotation SecretRotation `json:"secretRotation"`
+}
+
 type ProjectTemplate struct {
 	ID           string                    `json:"id"`
 	Name         string                    `json:"name"`

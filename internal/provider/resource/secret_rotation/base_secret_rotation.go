@@ -5,6 +5,7 @@ import (
 	"fmt"
 	infisical "terraform-provider-infisical/internal/client"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -16,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -24,6 +26,7 @@ var (
 	_ resource.Resource                = &SecretRotationBaseResource{}
 	_ resource.ResourceWithConfigure   = &SecretRotationBaseResource{}
 	_ resource.ResourceWithImportState = &SecretRotationBaseResource{}
+	_ resource.ResourceWithModifyPlan  = &SecretRotationBaseResource{}
 )
 
 type RotateAtUtc struct {
@@ -64,6 +67,7 @@ type SecretRotationBaseResourceModel struct {
 
 	RotationInterval types.Int32  `tfsdk:"rotation_interval"`
 	RotateAtUtc      *RotateAtUtc `tfsdk:"rotate_at_utc"`
+	RotationVersion  types.Int64  `tfsdk:"rotation_version"`
 
 	Parameters          types.Object `tfsdk:"parameters"`
 	SecretsMapping      types.Object `tfsdk:"secrets_mapping"`
@@ -152,6 +156,15 @@ func (r *SecretRotationBaseResource) Schema(_ context.Context, _ resource.Schema
 						"minutes": types.Int64Value(0),
 					},
 				)),
+			},
+
+			"rotation_version": schema.Int64Attribute{
+				Optional: true,
+				Description: "Increment this value to rotate the generated credentials on the next apply. " +
+					"Setting it for the first time on an existing rotation (including after an import) also triggers a rotation. " +
+					"Creating a rotation does not trigger an extra rotation. The value cannot decrease. " +
+					"The machine identity needs the Rotate Secrets permission on the rotation.",
+				Validators: []validator.Int64{int64validator.AtLeast(1)},
 			},
 
 			"parameters": schema.SingleNestedAttribute{
@@ -294,6 +307,11 @@ func (r *SecretRotationBaseResource) Read(ctx context.Context, req resource.Read
 		return
 	}
 
+	if state.ID.ValueString() == "" {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
 	secretRotation, err := r.client.GetSecretRotationById(infisical.GetSecretRotationByIdRequest{
 		Provider: r.Provider,
 		ID:       state.ID.ValueString(),
@@ -313,8 +331,6 @@ func (r *SecretRotationBaseResource) Read(ctx context.Context, req resource.Read
 	}
 
 	state.Name = types.StringValue(secretRotation.Name)
-
-	fmt.Printf("Secret rotation description from API: %s\n", secretRotation.Description)
 
 	if !(state.Description.IsNull() && secretRotation.Description == "") {
 		state.Description = types.StringValue(secretRotation.Description)
@@ -441,6 +457,31 @@ func (r *SecretRotationBaseResource) Update(ctx context.Context, req resource.Up
 		return
 	}
 
+	if shouldRotateSecretRotation(state.RotationVersion, plan.RotationVersion) {
+		// Save the PATCHed values with the old rotation_version first, so a failed rotation is
+		// tried again on the next apply instead of being recorded as done.
+		pendingState := plan
+		pendingState.RotationVersion = state.RotationVersion
+		diags = resp.State.Set(ctx, pendingState)
+		resp.Diagnostics.Append(diags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		_, err = r.client.RotateSecretRotation(infisical.RotateSecretRotationRequest{
+			Provider: r.Provider,
+			ID:       state.ID.ValueString(),
+		})
+
+		if err != nil {
+			resp.Diagnostics.AddError(
+				"Error rotating secret rotation",
+				"Couldn't rotate secret rotation, unexpected error: "+err.Error(),
+			)
+			return
+		}
+	}
+
 	diags = resp.State.Set(ctx, plan)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
@@ -470,11 +511,53 @@ func (r *SecretRotationBaseResource) Delete(ctx context.Context, req resource.De
 	})
 
 	if err != nil {
+		if err == infisical.ErrNotFound {
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Error deleting secret rotation",
 			"Couldn't delete secret rotation from Infisical, unexpected error: "+err.Error(),
 		)
 	}
+}
+
+// ModifyPlan rejects a lower rotation_version at plan time, so it is never mistaken for a bump.
+func (r *SecretRotationBaseResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Nothing to compare on create or destroy.
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var stateVersion, planVersion types.Int64
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("rotation_version"), &stateVersion)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("rotation_version"), &planVersion)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if stateVersion.IsNull() || stateVersion.IsUnknown() || planVersion.IsNull() || planVersion.IsUnknown() {
+		return
+	}
+
+	if planVersion.ValueInt64() < stateVersion.ValueInt64() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("rotation_version"),
+			"Invalid rotation_version",
+			fmt.Sprintf("rotation_version cannot decrease (from %d to %d). Increment it to trigger a rotation.", stateVersion.ValueInt64(), planVersion.ValueInt64()),
+		)
+	}
+}
+
+func shouldRotateSecretRotation(stateVersion, planVersion types.Int64) bool {
+	if planVersion.IsNull() || planVersion.IsUnknown() {
+		return false
+	}
+
+	// since the plan version is not null, it triggers the first time the version is added
+	if stateVersion.IsNull() || stateVersion.IsUnknown() {
+		return true
+	}
+	return planVersion.ValueInt64() != stateVersion.ValueInt64()
 }
 
 // ImportState imports the secret rotation using its ID.

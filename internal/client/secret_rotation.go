@@ -26,6 +26,7 @@ const (
 	operationGetSecretRotationById = "CallGetSecretRotationById"
 	operationUpdateSecretRotation  = "CallUpdateSecretRotation"
 	operationDeleteSecretRotation  = "CallDeleteSecretRotation"
+	operationRotateSecretRotation  = "CallRotateSecretRotation"
 )
 
 func (client Client) CreateSecretRotation(request CreateSecretRotationRequest) (SecretRotation, error) {
@@ -52,7 +53,6 @@ func (client Client) GetSecretRotationById(request GetSecretRotationByIdRequest)
 	var body GetSecretRotationByIdResponse
 	response, err := client.Config.HttpClient.
 		R().
-		SetDebug(true).
 		SetResult(&body).
 		SetHeader("User-Agent", USER_AGENT).
 		Get("api/v2/secret-rotations/" + string(request.Provider) + "/" + request.ID)
@@ -105,8 +105,35 @@ func (client Client) DeleteSecretRotation(request DeleteSecretRotationRequest) (
 		return SecretRotation{}, errors.NewGenericRequestError(operationDeleteSecretRotation, err)
 	}
 
+	if response.StatusCode() == http.StatusNotFound {
+		return SecretRotation{}, ErrNotFound
+	}
+
 	if response.IsError() {
 		return SecretRotation{}, errors.NewAPIErrorWithResponse(operationDeleteSecretRotation, response, nil)
+	}
+
+	return body.SecretRotation, nil
+}
+
+func (client Client) RotateSecretRotation(request RotateSecretRotationRequest) (SecretRotation, error) {
+	var body RotateSecretRotationResponse
+	response, err := client.Config.HttpClient.
+		R().
+		SetResult(&body).
+		SetHeader("User-Agent", USER_AGENT).
+		Post("api/v2/secret-rotations/" + string(request.Provider) + "/" + request.ID + "/rotate-secrets")
+
+	if err != nil {
+		return SecretRotation{}, errors.NewGenericRequestError(operationRotateSecretRotation, err)
+	}
+
+	if response.StatusCode() == http.StatusNotFound {
+		return SecretRotation{}, ErrNotFound
+	}
+
+	if response.IsError() {
+		return SecretRotation{}, errors.NewAPIErrorWithResponse(operationRotateSecretRotation, response, nil)
 	}
 
 	return body.SecretRotation, nil
