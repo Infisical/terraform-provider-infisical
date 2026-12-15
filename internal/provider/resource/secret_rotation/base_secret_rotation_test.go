@@ -565,3 +565,29 @@ func TestSecretRotationDeleteNotFound(t *testing.T) {
 		t.Fatalf("expected a 404 on delete to count as success, got %v", again.Diagnostics)
 	}
 }
+
+// The PATCH schema treats a missing isAutoRotationEnabled as "keep the current value"
+// (BaseUpdateSecretRotationSchema in secret-rotation-v2-schemas.ts), so the provider must send false
+// explicitly to turn auto rotation off.
+func TestSecretRotationUpdateDisablesAutoRotation(t *testing.T) {
+	for _, variant := range rotationVariants {
+		t.Run(variant.name, func(t *testing.T) {
+			h := newRotationHarness(t, variant.newResource)
+			ctx := context.Background()
+			state := h.create(types.Int64Null())
+
+			state = mustSucceed(t, h.update(state, func(m *SecretRotationBaseResourceModel) {
+				m.AutoRotationEnabled = types.BoolValue(false)
+			}))
+
+			resp := resource.ReadResponse{State: state}
+			h.r.Read(ctx, resource.ReadRequest{State: state}, &resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("Read() diagnostics: %v", resp.Diagnostics)
+			}
+			if got := h.model(resp.State).AutoRotationEnabled; !got.Equal(types.BoolValue(false)) {
+				t.Fatalf("expected auto_rotation_enabled to be false after the update, got %s", got)
+			}
+		})
+	}
+}
