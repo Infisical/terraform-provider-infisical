@@ -108,6 +108,14 @@ resource "infisical_identity" "token-auth" {
   org_id = "<org_id>"
 }
 
+# A disabled identity keeps its roles and auth methods, but it cannot log in and its access tokens are refused.
+resource "infisical_identity" "disabled" {
+  name        = "suspended-service"
+  role        = "member"
+  org_id      = "<org_id>"
+  is_disabled = true
+}
+
 resource "infisical_identity_token_auth" "token-auth" {
   identity_id = infisical_identity.token-auth.id
 }

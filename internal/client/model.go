@@ -124,6 +124,7 @@ type OrgIdentity struct {
 type Identity struct {
 	Name                string    `json:"name"`
 	HasDeleteProtection bool      `json:"hasDeleteProtection"`
+	IsDisabled          bool      `json:"isDisabled"`
 	ID                  string    `json:"id"`
 	AuthMethods         []string  `json:"authMethods"`
 	CreatedAt           time.Time `json:"createdAt"`
@@ -1488,6 +1489,7 @@ type UpdateProjectEnvironmentResponse struct {
 type CreateUpdateIdentity struct {
 	Name                string      `json:"name"`
 	HasDeleteProtection bool        `json:"hasDeleteProtection"`
+	IsDisabled          bool        `json:"isDisabled"`
 	ID                  string      `json:"id"`
 	AuthMethods         []string    `json:"authMethods"`
 	CreatedAt           time.Time   `json:"createdAt"`
@@ -1503,6 +1505,7 @@ type CreateMetaEntry struct {
 type CreateIdentityRequest struct {
 	Name                string            `json:"name"`
 	HasDeleteProtection bool              `json:"hasDeleteProtection"`
+	IsDisabled          *bool             `json:"isDisabled,omitempty"`
 	OrgID               string            `json:"organizationId"`
 	Role                string            `json:"role"`
 	Metadata            []CreateMetaEntry `json:"metadata,omitempty"`
@@ -1516,6 +1519,7 @@ type UpdateIdentityRequest struct {
 	IdentityID          string            `json:"identityId"`
 	Name                string            `json:"name,omitempty"`
 	HasDeleteProtection bool              `json:"hasDeleteProtection"`
+	IsDisabled          *bool             `json:"isDisabled,omitempty"`
 	Role                string            `json:"role,omitempty"`
 	Metadata            []CreateMetaEntry `json:"metadata"`
 }
@@ -1600,6 +1604,7 @@ type SearchIdentitiesV2Membership struct {
 		ID                  string   `json:"id"`
 		Name                string   `json:"name"`
 		HasDeleteProtection bool     `json:"hasDeleteProtection"`
+		IsDisabled          bool     `json:"isDisabled"`
 		OrgID               string   `json:"orgId"`
 		AuthMethods         []string `json:"authMethods"`
 	} `json:"identity"`
@@ -3965,6 +3970,7 @@ type ProjectScopedIdentity struct {
 	OrgID               string      `json:"orgId"`
 	ProjectID           string      `json:"projectId"`
 	HasDeleteProtection bool        `json:"hasDeleteProtection"`
+	IsDisabled          bool        `json:"isDisabled"`
 	AuthMethods         []string    `json:"authMethods"`
 	CreatedAt           time.Time   `json:"createdAt"`
 	UpdatedAt           time.Time   `json:"updatedAt"`
@@ -3975,6 +3981,7 @@ type CreateProjectScopedIdentityRequest struct {
 	ProjectID           string                              `json:"-"`
 	Name                string                              `json:"name"`
 	HasDeleteProtection bool                                `json:"hasDeleteProtection"`
+	IsDisabled          *bool                               `json:"isDisabled,omitempty"`
 	Metadata            []CreateMetaEntry                   `json:"metadata,omitempty"`
 	Roles               []CreateProjectIdentityRequestRoles `json:"roles,omitempty"`
 }
@@ -3997,6 +4004,7 @@ type UpdateProjectScopedIdentityRequest struct {
 	IdentityID          string            `json:"-"`
 	Name                string            `json:"name,omitempty"`
 	HasDeleteProtection bool              `json:"hasDeleteProtection"`
+	IsDisabled          *bool             `json:"isDisabled,omitempty"`
 	Metadata            []CreateMetaEntry `json:"metadata"`
 }
 

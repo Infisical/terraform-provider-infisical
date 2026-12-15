@@ -169,6 +169,10 @@ func (client Client) DeleteIdentity(request DeleteIdentityRequest) (DeleteIdenti
 		return DeleteIdentityResponse{}, errors.NewGenericRequestError(operationDeleteIdentity, err)
 	}
 
+	if response.StatusCode() == http.StatusNotFound {
+		return DeleteIdentityResponse{}, ErrNotFound
+	}
+
 	if response.IsError() {
 		return DeleteIdentityResponse{}, errors.NewAPIErrorWithResponse(operationDeleteIdentity, response, nil)
 	}

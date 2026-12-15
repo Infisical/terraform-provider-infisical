@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	infisical "terraform-provider-infisical/internal/client"
+	tfpkg "terraform-provider-infisical/internal/pkg/terraform"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -34,10 +37,37 @@ type IdentityResourceModel struct {
 	ID                  types.String `tfsdk:"id"`
 	Name                types.String `tfsdk:"name"`
 	HasDeleteProtection types.Bool   `tfsdk:"has_delete_protection"`
+	IsDisabled          types.Bool   `tfsdk:"is_disabled"`
 	AuthModes           types.List   `tfsdk:"auth_modes"`
 	Role                types.String `tfsdk:"role"`
 	OrgID               types.String `tfsdk:"org_id"`
 	Metadata            []MetaEntry  `tfsdk:"metadata"`
+}
+
+const identityIsDisabledDescription = "Whether the identity is disabled. A disabled identity cannot log in with any auth method, and Infisical refuses its existing access tokens until it is enabled again. " +
+	"Defaults to false, so an apply re-enables an identity that was disabled outside of Terraform. If you disable identities outside of Terraform, for example in the Infisical UI during an incident, add `is_disabled` to `lifecycle.ignore_changes`. " +
+	"To change this value, the provider's identity needs the Edit permission on identities and a role that is not less privileged than the target identity. " +
+	"Requires an Infisical version that supports disabling machine identities."
+
+// identityIsDisabledForUpdate sends isDisabled only when it changes, because the API refuses the
+// field for an identity owned by another organization, even when the value is unchanged.
+func identityIsDisabledForUpdate(plan, state types.Bool) *bool {
+	if plan.Equal(state) {
+		return nil
+	}
+	return tfpkg.BoolPtrIfKnown(plan)
+}
+
+// addIdentityIsDisabledNotAppliedError reports an older Infisical version that silently ignored
+// is_disabled, so an identity the user asked to disable is not left enabled without an error.
+func addIdentityIsDisabledNotAppliedError(diags *diag.Diagnostics, planned types.Bool, actual bool) {
+	if planned.IsNull() || planned.IsUnknown() || planned.ValueBool() == actual {
+		return
+	}
+	diags.AddError(
+		"Infisical did not apply is_disabled",
+		fmt.Sprintf("is_disabled was set to %t, but Infisical reports %t for the identity. The Infisical instance is probably on a version that does not support disabling machine identities. Upgrade Infisical, or remove is_disabled from the configuration.", planned.ValueBool(), actual),
+	)
 }
 
 // Metadata returns the resource type name.
@@ -61,6 +91,12 @@ func (r *IdentityResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				PlanModifiers: []planmodifier.Bool{
 					boolplanmodifier.UseStateForUnknown(),
 				},
+			},
+			"is_disabled": schema.BoolAttribute{
+				Description: identityIsDisabledDescription,
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
 			},
 			"org_id": schema.StringAttribute{
 				Description:   "The ID of the organization for the identity",
@@ -153,6 +189,7 @@ func (r *IdentityResource) Create(ctx context.Context, req resource.CreateReques
 		OrgID:               plan.OrgID.ValueString(),
 		Name:                plan.Name.ValueString(),
 		HasDeleteProtection: plan.HasDeleteProtection.ValueBool(),
+		IsDisabled:          tfpkg.BoolPtrIfKnown(plan.IsDisabled),
 		Role:                plan.Role.ValueString(),
 		Metadata:            metadata,
 	})
@@ -165,8 +202,11 @@ func (r *IdentityResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
+	addIdentityIsDisabledNotAppliedError(&resp.Diagnostics, plan.IsDisabled, newIdentity.Identity.IsDisabled)
+
 	plan.ID = types.StringValue(newIdentity.Identity.ID)
 	plan.HasDeleteProtection = types.BoolValue(newIdentity.Identity.HasDeleteProtection)
+	plan.IsDisabled = types.BoolValue(newIdentity.Identity.IsDisabled)
 
 	if len(newIdentity.Identity.AuthMethods) > 0 {
 		elements := make([]attr.Value, len(newIdentity.Identity.AuthMethods))
@@ -229,6 +269,7 @@ func (r *IdentityResource) Read(ctx context.Context, req resource.ReadRequest, r
 
 	state.Name = types.StringValue(orgIdentity.Identity.Name)
 	state.HasDeleteProtection = types.BoolValue(orgIdentity.Identity.HasDeleteProtection)
+	state.IsDisabled = types.BoolValue(orgIdentity.Identity.IsDisabled)
 	if len(orgIdentity.Identity.AuthMethods) > 0 {
 		elements := make([]attr.Value, len(orgIdentity.Identity.AuthMethods))
 		for i, method := range orgIdentity.Identity.AuthMethods {
@@ -306,6 +347,7 @@ func (r *IdentityResource) Update(ctx context.Context, req resource.UpdateReques
 		IdentityID:          state.ID.ValueString(),
 		Name:                plan.Name.ValueString(),
 		HasDeleteProtection: plan.HasDeleteProtection.ValueBool(),
+		IsDisabled:          identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled),
 		Role:                plan.Role.ValueString(),
 		Metadata:            metadata,
 	})
@@ -318,7 +360,10 @@ func (r *IdentityResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
+	addIdentityIsDisabledNotAppliedError(&resp.Diagnostics, plan.IsDisabled, orgIdentity.Identity.IsDisabled)
+
 	plan.HasDeleteProtection = types.BoolValue(orgIdentity.Identity.HasDeleteProtection)
+	plan.IsDisabled = types.BoolValue(orgIdentity.Identity.IsDisabled)
 
 	if len(orgIdentity.Identity.AuthMethods) > 0 {
 		elements := make([]attr.Value, len(orgIdentity.Identity.AuthMethods))
@@ -360,6 +405,10 @@ func (r *IdentityResource) Delete(ctx context.Context, req resource.DeleteReques
 	})
 
 	if err != nil {
+		// The identity is already gone, which is the result that the delete wanted.
+		if err == infisical.ErrNotFound {
+			return
+		}
 		resp.Diagnostics.AddError(
 			"Error deleting identity",
 			"Couldn't delete identity from Infisical, unexpected error: "+err.Error(),
@@ -402,6 +451,7 @@ func (r *IdentityResource) ImportState(ctx context.Context, req resource.ImportS
 	state.ID = types.StringValue(req.ID)
 	state.Name = types.StringValue(orgIdentity.Identity.Name)
 	state.HasDeleteProtection = types.BoolValue(orgIdentity.Identity.HasDeleteProtection)
+	state.IsDisabled = types.BoolValue(orgIdentity.Identity.IsDisabled)
 
 	if len(orgIdentity.Identity.AuthMethods) > 0 {
 		elements := make([]attr.Value, len(orgIdentity.Identity.AuthMethods))

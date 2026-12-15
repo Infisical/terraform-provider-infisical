@@ -50,6 +50,7 @@ type IdentityDataSourceModel struct {
 	ID                  types.String `tfsdk:"id"`
 	Name                types.String `tfsdk:"name"`
 	HasDeleteProtection types.Bool   `tfsdk:"has_delete_protection"`
+	IsDisabled          types.Bool   `tfsdk:"is_disabled"`
 	AuthModes           types.List   `tfsdk:"auth_modes"`
 	Role                types.String `tfsdk:"role"`
 	CustomRoleID        types.String `tfsdk:"custom_role_id"`
@@ -77,6 +78,10 @@ func (d *IdentityDataSource) Schema(ctx context.Context, req datasource.SchemaRe
 			},
 			"has_delete_protection": schema.BoolAttribute{
 				Description: "Whether the identity has delete protection enabled",
+				Computed:    true,
+			},
+			"is_disabled": schema.BoolAttribute{
+				Description: "Whether the identity is disabled. A disabled identity cannot log in with any auth method, and Infisical refuses its existing access tokens. Always false on an Infisical version that does not support disabling machine identities.",
 				Computed:    true,
 			},
 			"auth_modes": schema.ListAttribute{
@@ -247,6 +252,7 @@ func (d *IdentityDataSource) Read(ctx context.Context, req datasource.ReadReques
 	data.ID = types.StringValue(orgIdentity.Identity.ID)
 	data.Name = types.StringValue(orgIdentity.Identity.Name)
 	data.HasDeleteProtection = types.BoolValue(orgIdentity.Identity.HasDeleteProtection)
+	data.IsDisabled = types.BoolValue(orgIdentity.Identity.IsDisabled)
 	data.OrgID = types.StringValue(orgIdentity.OrgID)
 
 	authModes := make([]attr.Value, len(orgIdentity.Identity.AuthMethods))

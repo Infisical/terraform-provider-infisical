@@ -45,6 +45,7 @@ type IdentitiesListIdentityModel struct {
 	ID                  types.String `tfsdk:"id"`
 	Name                types.String `tfsdk:"name"`
 	HasDeleteProtection types.Bool   `tfsdk:"has_delete_protection"`
+	IsDisabled          types.Bool   `tfsdk:"is_disabled"`
 	AuthModes           types.List   `tfsdk:"auth_modes"`
 	Role                types.String `tfsdk:"role"`
 	CustomRoleID        types.String `tfsdk:"custom_role_id"`
@@ -58,6 +59,7 @@ var identitiesListIdentityAttrTypes = map[string]attr.Type{
 	"id":                    types.StringType,
 	"name":                  types.StringType,
 	"has_delete_protection": types.BoolType,
+	"is_disabled":           types.BoolType,
 	"auth_modes":            types.ListType{ElemType: types.StringType},
 	"role":                  types.StringType,
 	"custom_role_id":        types.StringType,
@@ -115,6 +117,10 @@ func (d *IdentitiesListDataSource) Schema(_ context.Context, _ datasource.Schema
 						},
 						"has_delete_protection": schema.BoolAttribute{
 							Description: "Whether the identity has delete protection enabled",
+							Computed:    true,
+						},
+						"is_disabled": schema.BoolAttribute{
+							Description: "Whether the identity is disabled. A disabled identity cannot log in with any auth method, and Infisical refuses its existing access tokens. Always false on an Infisical version that does not support disabling machine identities.",
 							Computed:    true,
 						},
 						"auth_modes": schema.ListAttribute{
@@ -252,6 +258,7 @@ func (d *IdentitiesListDataSource) Read(ctx context.Context, req datasource.Read
 			ID:                  types.StringValue(membership.Identity.ID),
 			Name:                types.StringValue(membership.Identity.Name),
 			HasDeleteProtection: types.BoolValue(membership.Identity.HasDeleteProtection),
+			IsDisabled:          types.BoolValue(membership.Identity.IsDisabled),
 			AuthModes:           authModeList,
 			Role:                types.StringNull(),
 			CustomRoleID:        types.StringNull(),

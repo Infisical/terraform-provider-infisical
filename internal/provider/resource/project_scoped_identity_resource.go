@@ -40,6 +40,7 @@ type ProjectScopedIdentityResourceModel struct {
 	ProjectID           types.String         `tfsdk:"project_id"`
 	Name                types.String         `tfsdk:"name"`
 	HasDeleteProtection types.Bool           `tfsdk:"has_delete_protection"`
+	IsDisabled          types.Bool           `tfsdk:"is_disabled"`
 	AuthMethods         types.List           `tfsdk:"auth_methods"`
 	Metadata            []MetaEntry          `tfsdk:"metadata"`
 	Roles               []tfpkg.IdentityRole `tfsdk:"roles"`
@@ -77,6 +78,12 @@ func (r *ProjectScopedIdentityResource) Schema(_ context.Context, _ resource.Sch
 				PlanModifiers: []planmodifier.Bool{
 					boolplanmodifier.UseStateForUnknown(),
 				},
+			},
+			"is_disabled": schema.BoolAttribute{
+				Description: identityIsDisabledDescription,
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
 			},
 			"auth_methods": schema.ListAttribute{
 				ElementType: types.StringType,
@@ -198,6 +205,7 @@ func (r *ProjectScopedIdentityResource) Create(ctx context.Context, req resource
 		ProjectID:           plan.ProjectID.ValueString(),
 		Name:                plan.Name.ValueString(),
 		HasDeleteProtection: plan.HasDeleteProtection.ValueBool(),
+		IsDisabled:          tfpkg.BoolPtrIfKnown(plan.IsDisabled),
 		Metadata:            buildMetadataFromPlan(plan.Metadata),
 		Roles:               roles,
 	})
@@ -208,6 +216,8 @@ func (r *ProjectScopedIdentityResource) Create(ctx context.Context, req resource
 		)
 		return
 	}
+
+	addIdentityIsDisabledNotAppliedError(&resp.Diagnostics, plan.IsDisabled, identity.IsDisabled)
 
 	// The create response only returns the identity, so read the membership back to
 	// populate the computed role fields (ids, custom role slug, temporary end time).
@@ -225,6 +235,7 @@ func (r *ProjectScopedIdentityResource) Create(ctx context.Context, req resource
 
 	plan.ID = types.StringValue(identity.ID)
 	plan.HasDeleteProtection = types.BoolValue(identity.HasDeleteProtection)
+	plan.IsDisabled = types.BoolValue(identity.IsDisabled)
 	plan.AuthMethods = buildAuthMethodsList(identity.AuthMethods)
 	if plan.Metadata != nil {
 		plan.Metadata = metadataFromAPI(identity.Metadata)
@@ -291,6 +302,7 @@ func (r *ProjectScopedIdentityResource) Read(ctx context.Context, req resource.R
 
 	state.Name = types.StringValue(identity.Name)
 	state.HasDeleteProtection = types.BoolValue(identity.HasDeleteProtection)
+	state.IsDisabled = types.BoolValue(identity.IsDisabled)
 	state.AuthMethods = buildAuthMethodsList(identity.AuthMethods)
 	if state.Metadata != nil {
 		state.Metadata = metadataFromAPI(identity.Metadata)
@@ -336,6 +348,7 @@ func (r *ProjectScopedIdentityResource) Update(ctx context.Context, req resource
 		IdentityID:          state.ID.ValueString(),
 		Name:                plan.Name.ValueString(),
 		HasDeleteProtection: plan.HasDeleteProtection.ValueBool(),
+		IsDisabled:          identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled),
 		Metadata:            buildMetadataFromPlan(plan.Metadata),
 	})
 	if err != nil {
@@ -346,6 +359,8 @@ func (r *ProjectScopedIdentityResource) Update(ctx context.Context, req resource
 		return
 	}
 
+	addIdentityIsDisabledNotAppliedError(&resp.Diagnostics, plan.IsDisabled, identity.IsDisabled)
+
 	if err := r.client.UpdateProjectScopedIdentityRoles(infisical.UpdateProjectScopedIdentityRolesRequest{
 		ProjectID:  state.ProjectID.ValueString(),
 		IdentityID: state.ID.ValueString(),
@@ -353,6 +368,7 @@ func (r *ProjectScopedIdentityResource) Update(ctx context.Context, req resource
 	}); err != nil {
 		plan.ID = state.ID
 		plan.HasDeleteProtection = types.BoolValue(identity.HasDeleteProtection)
+		plan.IsDisabled = types.BoolValue(identity.IsDisabled)
 		plan.AuthMethods = buildAuthMethodsList(identity.AuthMethods)
 		if plan.Metadata != nil {
 			plan.Metadata = metadataFromAPI(identity.Metadata)
@@ -387,6 +403,7 @@ func (r *ProjectScopedIdentityResource) Update(ctx context.Context, req resource
 
 	plan.ID = state.ID
 	plan.HasDeleteProtection = types.BoolValue(identity.HasDeleteProtection)
+	plan.IsDisabled = types.BoolValue(identity.IsDisabled)
 	plan.AuthMethods = buildAuthMethodsList(identity.AuthMethods)
 	if plan.Metadata != nil {
 		plan.Metadata = metadataFromAPI(identity.Metadata)
@@ -501,6 +518,7 @@ func (r *ProjectScopedIdentityResource) ImportState(ctx context.Context, req res
 		ProjectID:           types.StringValue(identity.ProjectID),
 		Name:                types.StringValue(identity.Name),
 		HasDeleteProtection: types.BoolValue(identity.HasDeleteProtection),
+		IsDisabled:          types.BoolValue(identity.IsDisabled),
 		AuthMethods:         buildAuthMethodsList(identity.AuthMethods),
 		Metadata:            metadata,
 		Roles:               roles,

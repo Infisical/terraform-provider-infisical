@@ -132,3 +132,60 @@ func TestSearchIdentitiesByNameDoesNotDisguiseFailureAsAbsence(t *testing.T) {
 		t.Errorf("expected the 403 to be preserved, got %d", apiErr.StatusCode)
 	}
 }
+
+// isDisabled has three states on the wire: left out, true and false. A plain bool with omitempty
+// could never send false, and a plain bool without it would send false on every update, which the
+// API refuses for an identity that another organization owns.
+func TestIdentityRequestsSendIsDisabledOnlyWhenSet(t *testing.T) {
+	enabled, disabled := false, true
+
+	for name, tc := range map[string]struct {
+		isDisabled *bool
+		want       string
+	}{
+		"not set": {isDisabled: nil, want: ""},
+		"true":    {isDisabled: &disabled, want: "true"},
+		"false":   {isDisabled: &enabled, want: "false"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, request := range []any{
+				CreateIdentityRequest{IsDisabled: tc.isDisabled},
+				UpdateIdentityRequest{IsDisabled: tc.isDisabled},
+				CreateProjectScopedIdentityRequest{IsDisabled: tc.isDisabled},
+				UpdateProjectScopedIdentityRequest{IsDisabled: tc.isDisabled},
+			} {
+				encoded, err := json.Marshal(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var body map[string]json.RawMessage
+				if err := json.Unmarshal(encoded, &body); err != nil {
+					t.Fatal(err)
+				}
+				if got := string(body["isDisabled"]); got != tc.want {
+					t.Errorf("%T: expected isDisabled %q, got %q", request, tc.want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestGetIdentityDecodesIsDisabled(t *testing.T) {
+	client := testClient(t, jsonResponse(http.StatusOK, `{"identity":{"identity":{"id":"i1","name":"ci","isDisabled":true},"role":"member","orgId":"o1"}}`))
+
+	identity, err := client.GetIdentity(GetIdentityRequest{IdentityID: "i1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !identity.Identity.IsDisabled {
+		t.Error("expected isDisabled to be decoded from the identity")
+	}
+}
+
+func TestDeleteIdentityReportsNotFound(t *testing.T) {
+	client := testClient(t, jsonResponse(http.StatusNotFound, `{"statusCode":404,"message":"Identity not found"}`))
+
+	if _, err := client.DeleteIdentity(DeleteIdentityRequest{IdentityID: "gone"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("expected ErrNotFound, got %v", err)
+	}
+}
