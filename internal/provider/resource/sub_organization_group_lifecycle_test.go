@@ -2,7 +2,6 @@ package resource
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -20,11 +19,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
-)
-
-const (
-	testRootOrgID = "root-org"
-	testSubOrgID  = "sub-org"
 )
 
 // Fake backend that answers like the real API, quirks included (a 400 for an already unlinked
@@ -62,18 +56,18 @@ func (b *fakeSubOrgGroupBackend) apiError(w http.ResponseWriter, status int, mes
 	b.writeJSON(w, status, map[string]any{"statusCode": status, "message": message})
 }
 
-func (b *fakeSubOrgGroupBackend) decodeRoles(w http.ResponseWriter, r *http.Request) ([]infisical.OrgGroupMembershipRole, bool) {
+func (b *fakeSubOrgGroupBackend) decodeRoles(w http.ResponseWriter, r *http.Request) ([]infisical.OrgMembershipRole, bool) {
 	var body struct {
-		Roles []infisical.OrgGroupMembershipRoleRequest `json:"roles"`
+		Roles []infisical.OrgMembershipRoleRequest `json:"roles"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		b.apiError(w, http.StatusUnprocessableEntity, err.Error())
 		return nil, false
 	}
 
-	roles := make([]infisical.OrgGroupMembershipRole, 0, len(body.Roles))
+	roles := make([]infisical.OrgMembershipRole, 0, len(body.Roles))
 	for _, role := range body.Roles {
-		apiRole := infisical.OrgGroupMembershipRole{Role: role.Role, IsTemporary: role.IsTemporary}
+		apiRole := infisical.OrgMembershipRole{Role: role.Role, IsTemporary: role.IsTemporary}
 		if role.IsTemporary {
 			// Mirrors the API's z.string().datetime(), which only takes UTC.
 			if role.TemporaryAccessStartTime == nil || role.TemporaryAccessStartTime.Location() != time.UTC {
@@ -197,13 +191,6 @@ func newSubOrgGroupTestResource(t *testing.T, backend *fakeSubOrgGroupBackend) *
 	}}}
 }
 
-// An unsigned stand-in for a machine identity access token scoped to orgID.
-func fakeAccessToken(orgID string) string {
-	enc := base64.RawURLEncoding.EncodeToString
-	payload := fmt.Sprintf(`{"identityId":"i1","orgId":%q,"rootOrgId":%q}`, orgID, testRootOrgID)
-	return enc([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + enc([]byte(payload)) + ".sig"
-}
-
 func subOrgGroupTestSchema(t *testing.T) schema.Schema {
 	t.Helper()
 	var resp resource.SchemaResponse
@@ -214,8 +201,8 @@ func subOrgGroupTestSchema(t *testing.T) schema.Schema {
 	return resp.Schema
 }
 
-func memberRole() subOrganizationGroupRole {
-	return subOrganizationGroupRole{
+func memberRole() subOrganizationMembershipRole {
+	return subOrganizationMembershipRole{
 		RoleSlug:                 types.StringValue("member"),
 		IsTemporary:              types.BoolValue(false),
 		TemporaryRange:           types.StringNull(),
@@ -224,7 +211,7 @@ func memberRole() subOrganizationGroupRole {
 }
 
 // What the plan looks like on create: computed attributes are still unknown.
-func subOrgGroupCreatePlan(t *testing.T, s schema.Schema, groupID, groupSlug types.String, roles ...subOrganizationGroupRole) tfsdk.Plan {
+func subOrgGroupCreatePlan(t *testing.T, s schema.Schema, groupID, groupSlug types.String, roles ...subOrganizationMembershipRole) tfsdk.Plan {
 	t.Helper()
 	plan := tfsdk.Plan{Schema: s}
 	if diags := plan.Set(context.Background(), &subOrganizationGroupResourceModel{
@@ -285,7 +272,7 @@ func TestSubOrganizationGroupLifecycle(t *testing.T) {
 	}
 
 	updatePlan := tfsdk.Plan{Schema: s, Raw: state.Raw}
-	if diags := updatePlan.SetAttribute(ctx, path.Root("roles"), []subOrganizationGroupRole{
+	if diags := updatePlan.SetAttribute(ctx, path.Root("roles"), []subOrganizationMembershipRole{
 		memberRole(),
 		{
 			RoleSlug:                 types.StringValue("admin"),
@@ -342,7 +329,7 @@ func TestSubOrganizationGroupFollowsTokenScope(t *testing.T) {
 	}
 
 	updatePlan := tfsdk.Plan{Schema: s, Raw: state.Raw}
-	if diags := updatePlan.SetAttribute(ctx, path.Root("roles"), []subOrganizationGroupRole{{
+	if diags := updatePlan.SetAttribute(ctx, path.Root("roles"), []subOrganizationMembershipRole{{
 		RoleSlug:                 types.StringValue("admin"),
 		IsTemporary:              types.BoolValue(false),
 		TemporaryRange:           types.StringNull(),
@@ -441,7 +428,7 @@ func TestSubOrganizationGroupRefusesProviderScopedToWrongOrg(t *testing.T) {
 			}
 
 			updatePlan := tfsdk.Plan{Schema: s, Raw: state.Raw}
-			if diags := updatePlan.SetAttribute(ctx, path.Root("roles"), []subOrganizationGroupRole{{
+			if diags := updatePlan.SetAttribute(ctx, path.Root("roles"), []subOrganizationMembershipRole{{
 				RoleSlug:                 types.StringValue("admin"),
 				IsTemporary:              types.BoolValue(false),
 				TemporaryRange:           types.StringNull(),
@@ -727,8 +714,8 @@ func TestSubOrganizationGroupCreateErrors(t *testing.T) {
 
 func TestSubOrganizationGroupValidateConfigRoles(t *testing.T) {
 	s := subOrgGroupTestSchema(t)
-	role := func(isTemporary types.Bool, temporaryRange, startTime types.String) subOrganizationGroupRole {
-		return subOrganizationGroupRole{
+	role := func(isTemporary types.Bool, temporaryRange, startTime types.String) subOrganizationMembershipRole {
+		return subOrganizationMembershipRole{
 			RoleSlug:                 types.StringValue("admin"),
 			IsTemporary:              isTemporary,
 			TemporaryRange:           temporaryRange,
@@ -736,7 +723,7 @@ func TestSubOrganizationGroupValidateConfigRoles(t *testing.T) {
 		}
 	}
 	start := types.StringValue("2026-10-01T09:00:00Z")
-	permanent := subOrganizationGroupRole{
+	permanent := subOrganizationMembershipRole{
 		RoleSlug:                 types.StringValue("member"),
 		IsTemporary:              types.BoolValue(false),
 		TemporaryRange:           types.StringNull(),
@@ -744,22 +731,22 @@ func TestSubOrganizationGroupValidateConfigRoles(t *testing.T) {
 	}
 
 	for name, tc := range map[string]struct {
-		roles     []subOrganizationGroupRole
+		roles     []subOrganizationMembershipRole
 		wantError string
 	}{
-		"permanent":                         {roles: []subOrganizationGroupRole{role(types.BoolValue(false), types.StringNull(), types.StringNull())}},
-		"unset is_temporary":                {roles: []subOrganizationGroupRole{role(types.BoolNull(), types.StringNull(), types.StringNull())}},
-		"temporary with start time":         {roles: []subOrganizationGroupRole{role(types.BoolValue(true), types.StringValue("2h"), start), permanent}},
-		"is_temporary still unknown":        {roles: []subOrganizationGroupRole{role(types.BoolUnknown(), types.StringValue("2h"), types.StringNull())}},
-		"start time still unknown":          {roles: []subOrganizationGroupRole{role(types.BoolValue(true), types.StringNull(), types.StringUnknown()), permanent}},
-		"permanent with unknown range":      {roles: []subOrganizationGroupRole{role(types.BoolValue(false), types.StringUnknown(), types.StringNull())}},
-		"permanent with unknown start time": {roles: []subOrganizationGroupRole{role(types.BoolValue(false), types.StringNull(), types.StringUnknown())}},
-		"permanent with range":              {roles: []subOrganizationGroupRole{role(types.BoolValue(false), types.StringValue("2h"), types.StringNull())}, wantError: "permanent role"},
-		"permanent with start time":         {roles: []subOrganizationGroupRole{role(types.BoolValue(false), types.StringNull(), start)}, wantError: "permanent role"},
-		"unset is_temporary with range":     {roles: []subOrganizationGroupRole{role(types.BoolNull(), types.StringValue("2h"), types.StringNull())}, wantError: "permanent role"},
-		"temporary without start time":      {roles: []subOrganizationGroupRole{role(types.BoolValue(true), types.StringNull(), types.StringNull()), permanent}, wantError: "temporary_access_start_time is required"},
-		"only temporary roles":              {roles: []subOrganizationGroupRole{role(types.BoolValue(true), types.StringValue("2h"), start)}, wantError: "at least one permanent role"},
-		"only temporary roles, one unknown": {roles: []subOrganizationGroupRole{role(types.BoolValue(true), types.StringValue("2h"), start), role(types.BoolUnknown(), types.StringNull(), types.StringNull())}},
+		"permanent":                         {roles: []subOrganizationMembershipRole{role(types.BoolValue(false), types.StringNull(), types.StringNull())}},
+		"unset is_temporary":                {roles: []subOrganizationMembershipRole{role(types.BoolNull(), types.StringNull(), types.StringNull())}},
+		"temporary with start time":         {roles: []subOrganizationMembershipRole{role(types.BoolValue(true), types.StringValue("2h"), start), permanent}},
+		"is_temporary still unknown":        {roles: []subOrganizationMembershipRole{role(types.BoolUnknown(), types.StringValue("2h"), types.StringNull())}},
+		"start time still unknown":          {roles: []subOrganizationMembershipRole{role(types.BoolValue(true), types.StringNull(), types.StringUnknown()), permanent}},
+		"permanent with unknown range":      {roles: []subOrganizationMembershipRole{role(types.BoolValue(false), types.StringUnknown(), types.StringNull())}},
+		"permanent with unknown start time": {roles: []subOrganizationMembershipRole{role(types.BoolValue(false), types.StringNull(), types.StringUnknown())}},
+		"permanent with range":              {roles: []subOrganizationMembershipRole{role(types.BoolValue(false), types.StringValue("2h"), types.StringNull())}, wantError: "permanent role"},
+		"permanent with start time":         {roles: []subOrganizationMembershipRole{role(types.BoolValue(false), types.StringNull(), start)}, wantError: "permanent role"},
+		"unset is_temporary with range":     {roles: []subOrganizationMembershipRole{role(types.BoolNull(), types.StringValue("2h"), types.StringNull())}, wantError: "permanent role"},
+		"temporary without start time":      {roles: []subOrganizationMembershipRole{role(types.BoolValue(true), types.StringNull(), types.StringNull()), permanent}, wantError: "temporary_access_start_time is required"},
+		"only temporary roles":              {roles: []subOrganizationMembershipRole{role(types.BoolValue(true), types.StringValue("2h"), start)}, wantError: "at least one permanent role"},
+		"only temporary roles, one unknown": {roles: []subOrganizationMembershipRole{role(types.BoolValue(true), types.StringValue("2h"), start), role(types.BoolUnknown(), types.StringNull(), types.StringNull())}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -793,27 +780,3 @@ func TestSubOrganizationGroupValidateConfigRoles(t *testing.T) {
 }
 
 // Values that were unknown at plan time are only known at apply, so the builder rejects them there.
-func TestBuildSubOrganizationGroupRolesRejectsTemporaryFieldsOnPermanentRole(t *testing.T) {
-	_, diags := buildSubOrganizationGroupRoles([]subOrganizationGroupRole{{
-		RoleSlug:                 types.StringValue("member"),
-		IsTemporary:              types.BoolValue(false),
-		TemporaryRange:           types.StringValue("2h"),
-		TemporaryAccessStartTime: types.StringNull(),
-	}})
-	if !diags.HasError() || !strings.Contains(fmt.Sprint(diags), "permanent role") {
-		t.Errorf("expected the permanent role to be rejected, got: %v", diags)
-	}
-}
-
-func TestBuildSubOrganizationGroupRolesRejectsOnlyTemporaryRoles(t *testing.T) {
-	start := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
-	_, diags := buildSubOrganizationGroupRoles([]subOrganizationGroupRole{{
-		RoleSlug:                 types.StringValue("admin"),
-		IsTemporary:              types.BoolValue(true),
-		TemporaryRange:           types.StringValue("2h"),
-		TemporaryAccessStartTime: types.StringValue(start.Format(time.RFC3339)),
-	}})
-	if !diags.HasError() || !strings.Contains(fmt.Sprint(diags), "at least one permanent role") {
-		t.Errorf("expected the all-temporary role set to be rejected, got: %v", diags)
-	}
-}

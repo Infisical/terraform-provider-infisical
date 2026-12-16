@@ -1,6 +1,9 @@
 package resource
 
 import (
+	"encoding/base64"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,15 +12,28 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
+// Fixtures shared by the sub-organization group and identity lifecycle tests.
+const (
+	testRootOrgID = "root-org"
+	testSubOrgID  = "sub-org"
+)
+
+// An unsigned stand-in for a machine identity access token scoped to orgID.
+func fakeAccessToken(orgID string) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	payload := fmt.Sprintf(`{"identityId":"i1","orgId":%q,"rootOrgId":%q}`, orgID, testRootOrgID)
+	return enc([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + enc([]byte(payload)) + ".sig"
+}
+
 // Values the API fills in or reformats keep the user's form, otherwise every plan shows drift.
-func TestSubOrganizationGroupRolesFromAPIKeepsPriorForm(t *testing.T) {
+func TestSubOrganizationRolesFromAPIKeepsPriorForm(t *testing.T) {
 	start := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
-	apiRoles := []infisical.OrgGroupMembershipRole{
+	apiRoles := []infisical.OrgMembershipRole{
 		{Role: "member"},
 		{Role: "custom", CustomRoleSlug: strPtr("auditor")},
 		{Role: "admin", IsTemporary: true, TemporaryRange: strPtr(TEMPORARY_RANGE_DEFAULT), TemporaryAccessStartTime: &start},
 	}
-	prior := []subOrganizationGroupRole{
+	prior := []subOrganizationMembershipRole{
 		{
 			RoleSlug:                 types.StringValue("admin"),
 			IsTemporary:              types.BoolValue(true),
@@ -26,7 +42,7 @@ func TestSubOrganizationGroupRolesFromAPIKeepsPriorForm(t *testing.T) {
 		},
 	}
 
-	roles := subOrganizationGroupRolesFromAPI(apiRoles, prior)
+	roles := subOrganizationRolesFromAPI(apiRoles, prior)
 	if len(roles) != 3 {
 		t.Fatalf("expected 3 roles, got %d", len(roles))
 	}
@@ -47,12 +63,12 @@ func TestSubOrganizationGroupRolesFromAPIKeepsPriorForm(t *testing.T) {
 	}
 }
 
-func TestSubOrganizationGroupRolesFromAPIReportsDrift(t *testing.T) {
+func TestSubOrganizationRolesFromAPIReportsDrift(t *testing.T) {
 	start := time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)
-	apiRoles := []infisical.OrgGroupMembershipRole{
+	apiRoles := []infisical.OrgMembershipRole{
 		{Role: "admin", IsTemporary: true, TemporaryRange: strPtr("2h"), TemporaryAccessStartTime: &start},
 	}
-	prior := []subOrganizationGroupRole{
+	prior := []subOrganizationMembershipRole{
 		{
 			RoleSlug:                 types.StringValue("admin"),
 			IsTemporary:              types.BoolValue(true),
@@ -61,7 +77,7 @@ func TestSubOrganizationGroupRolesFromAPIReportsDrift(t *testing.T) {
 		},
 	}
 
-	roles := subOrganizationGroupRolesFromAPI(apiRoles, prior)
+	roles := subOrganizationRolesFromAPI(apiRoles, prior)
 	if roles[0].TemporaryRange.ValueString() != "2h" {
 		t.Errorf("expected a changed range to surface, got %s", roles[0].TemporaryRange.ValueString())
 	}
@@ -71,8 +87,8 @@ func TestSubOrganizationGroupRolesFromAPIReportsDrift(t *testing.T) {
 }
 
 // The API only takes UTC, so offsets get converted before sending.
-func TestBuildSubOrganizationGroupRolesSendsUTC(t *testing.T) {
-	roles, diags := buildSubOrganizationGroupRoles([]subOrganizationGroupRole{
+func TestBuildSubOrganizationRolesSendsUTC(t *testing.T) {
+	roles, diags := buildSubOrganizationRoles(subOrgMemberGroup, []subOrganizationMembershipRole{
 		{
 			RoleSlug:                 types.StringValue("admin"),
 			IsTemporary:              types.BoolValue(true),
@@ -96,5 +112,30 @@ func TestBuildSubOrganizationGroupRolesSendsUTC(t *testing.T) {
 	}
 	if roles[0].TemporaryRange != TEMPORARY_RANGE_DEFAULT {
 		t.Errorf("expected the default range, got %s", roles[0].TemporaryRange)
+	}
+}
+
+func TestBuildSubOrganizationRolesRejectsTemporaryFieldsOnPermanentRole(t *testing.T) {
+	_, diags := buildSubOrganizationRoles(subOrgMemberGroup, []subOrganizationMembershipRole{{
+		RoleSlug:                 types.StringValue("member"),
+		IsTemporary:              types.BoolValue(false),
+		TemporaryRange:           types.StringValue("2h"),
+		TemporaryAccessStartTime: types.StringNull(),
+	}})
+	if !diags.HasError() || !strings.Contains(fmt.Sprint(diags), "permanent role") {
+		t.Errorf("expected the permanent role to be rejected, got: %v", diags)
+	}
+}
+
+func TestBuildSubOrganizationRolesRejectsOnlyTemporaryRoles(t *testing.T) {
+	start := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+	_, diags := buildSubOrganizationRoles(subOrgMemberGroup, []subOrganizationMembershipRole{{
+		RoleSlug:                 types.StringValue("admin"),
+		IsTemporary:              types.BoolValue(true),
+		TemporaryRange:           types.StringValue("2h"),
+		TemporaryAccessStartTime: types.StringValue(start.Format(time.RFC3339)),
+	}})
+	if !diags.HasError() || !strings.Contains(fmt.Sprint(diags), "at least one permanent role") {
+		t.Errorf("expected the all-temporary role set to be rejected, got: %v", diags)
 	}
 }

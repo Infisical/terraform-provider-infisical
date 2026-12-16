@@ -64,7 +64,7 @@ for file in "$DOCS_DIR/resources/"*.md; do
             update_subcategory "$file" "App Connections";;
         
         # Identities
-        identity|identity_*)
+        identity|identity_*|sub_organization_identity)
             update_subcategory "$file" "Identities";;
 						
         # Organization
