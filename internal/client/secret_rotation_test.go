@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	infisicalerrors "terraform-provider-infisical/internal/errors"
 )
@@ -38,6 +39,25 @@ func TestRotateSecretRotationCallsRotateEndpoint(t *testing.T) {
 	}
 	if rotation.ID != testRotationID || rotation.Name != "pg" {
 		t.Errorf("expected the returned rotation to be decoded, got %+v", rotation)
+	}
+}
+
+// The API serializes lastRotatedAt as an ISO 8601 date (BaseSecretRotationSchema in
+// secret-rotation-v2-schemas.ts). The resource compares it to detect a rotation.
+func TestGetSecretRotationByIdDecodesLastRotatedAt(t *testing.T) {
+	client := testClient(t, jsonResponse(http.StatusOK,
+		`{"secretRotation":{"id":"`+testRotationID+`","name":"pg","lastRotatedAt":"2026-12-17T16:19:25.123Z"}}`))
+
+	rotation, err := client.GetSecretRotationById(GetSecretRotationByIdRequest{
+		Provider: SecretRotationProviderPostgresCredentials,
+		ID:       testRotationID,
+	})
+	if err != nil {
+		t.Fatalf("expected the read to succeed, got: %v", err)
+	}
+	want := time.Date(2026, time.December, 17, 16, 19, 25, 123000000, time.UTC)
+	if !rotation.LastRotatedAt.Equal(want) {
+		t.Errorf("expected lastRotatedAt %s, got %s", want, rotation.LastRotatedAt)
 	}
 }
 

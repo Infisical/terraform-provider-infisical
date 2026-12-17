@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	infisical "terraform-provider-infisical/internal/client"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -163,6 +164,8 @@ func (r *SecretRotationBaseResource) Schema(_ context.Context, _ resource.Schema
 				Description: "Increment this value to rotate the generated credentials on the next apply. " +
 					"Setting it for the first time on an existing rotation (including after an import) also triggers a rotation. " +
 					"Creating a rotation does not trigger an extra rotation. The value cannot decrease. " +
+					"If the same apply also changes other attributes, such as `parameters` or `secrets_mapping`, the rotation can still use their previous values. " +
+					"To avoid this, apply those changes first and increment `rotation_version` in a separate apply. " +
 					"The machine identity needs the Rotate Secrets permission on the rotation.",
 				Validators: []validator.Int64{int64validator.AtLeast(1)},
 			},
@@ -430,7 +433,7 @@ func (r *SecretRotationBaseResource) Update(ctx context.Context, req resource.Up
 		temporaryParameters = nil
 	}
 
-	_, err := r.client.UpdateSecretRotation(infisical.UpdateSecretRotationRequest{
+	updatedSecretRotation, err := r.client.UpdateSecretRotation(infisical.UpdateSecretRotationRequest{
 		Provider:            r.Provider,
 		ID:                  state.ID.ValueString(),
 		Name:                plan.Name.ValueString(),
@@ -474,11 +477,23 @@ func (r *SecretRotationBaseResource) Update(ctx context.Context, req resource.Up
 		})
 
 		if err != nil {
-			resp.Diagnostics.AddError(
-				"Error rotating secret rotation",
-				"Couldn't rotate secret rotation, unexpected error: "+err.Error(),
+			// An error does not always mean that nothing rotated. The API saves the new credentials
+			// before it writes the audit log and syncs the secrets, and it still returns an error when
+			// one of those steps fails. Recording the old rotation_version then would rotate a second
+			// time on the next apply.
+			if !r.rotatedSince(state.ID.ValueString(), updatedSecretRotation.LastRotatedAt) {
+				resp.Diagnostics.AddError(
+					"Error rotating secret rotation",
+					"Couldn't rotate secret rotation, unexpected error: "+err.Error(),
+				)
+				return
+			}
+
+			resp.Diagnostics.AddWarning(
+				"Secret rotation returned an error after rotating",
+				"The credentials were rotated, but the rotate request returned an error: "+err.Error()+
+					". rotation_version was recorded, so the next apply does not rotate again. Check the rotation status in Infisical.",
 			)
-			return
 		}
 	}
 
@@ -558,6 +573,22 @@ func shouldRotateSecretRotation(stateVersion, planVersion types.Int64) bool {
 		return true
 	}
 	return planVersion.ValueInt64() != stateVersion.ValueInt64()
+}
+
+func (r *SecretRotationBaseResource) rotatedSince(id string, since time.Time) bool {
+	if since.IsZero() {
+		return false
+	}
+
+	secretRotation, err := r.client.GetSecretRotationById(infisical.GetSecretRotationByIdRequest{
+		Provider: r.Provider,
+		ID:       id,
+	})
+	if err != nil {
+		return false
+	}
+
+	return secretRotation.LastRotatedAt.After(since)
 }
 
 // ImportState imports the secret rotation using its ID.

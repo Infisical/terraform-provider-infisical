@@ -3069,6 +3069,9 @@ type SecretRotation struct {
 
 	RotationInterval int32                      `json:"rotationInterval"`
 	RotateAtUtc      *SecretRotationRotateAtUtc `json:"rotateAtUtc,omitempty"`
+	// LastRotatedAt only moves when a rotation saves new credentials, so it tells whether a
+	// rotate call that returned an error still rotated.
+	LastRotatedAt time.Time `json:"lastRotatedAt"`
 
 	Parameters          map[string]any `json:"parameters"`
 	SecretsMapping      map[string]any `json:"secretsMapping"`

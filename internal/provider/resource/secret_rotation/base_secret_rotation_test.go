@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	infisical "terraform-provider-infisical/internal/client"
 
@@ -25,14 +26,26 @@ import (
 // (ee/routes/v2/secret-rotation-v2-routers/secret-rotation-v2-endpoints.ts and the service
 // rotateSecretRotation): 404 for an unknown ID, 400 when the type in the path does not match the
 // rotation, 400 while another rotation holds the lock, and 500 when the rotation itself fails.
+// lastRotatedAt moves only when a rotation saves new credentials. rotateGeneratedCredentials saves
+// them before it writes the audit log and syncs the secrets, so a failure in one of those steps
+// returns the 500 with the credentials already rotated (rotateFailsAfterSaving).
 type fakeRotationBackend struct {
-	t           *testing.T
-	nextID      int
-	rotations   map[string]infisical.SecretRotation
-	types       map[string]string
-	calls       []string
-	inProgress  bool
-	rotateFails bool
+	t                      *testing.T
+	nextID                 int
+	rotations              map[string]infisical.SecretRotation
+	types                  map[string]string
+	calls                  []string
+	clock                  time.Time
+	inProgress             bool
+	rotateFails            bool
+	rotateFailsAfterSaving bool
+	getFails               bool
+}
+
+// now returns a later time on every call, so the tests do not depend on the wall clock.
+func (b *fakeRotationBackend) now() time.Time {
+	b.clock = b.clock.Add(time.Minute)
+	return b.clock
 }
 
 func newFakeRotationBackend(t *testing.T) *fakeRotationBackend {
@@ -40,6 +53,7 @@ func newFakeRotationBackend(t *testing.T) *fakeRotationBackend {
 		t:         t,
 		rotations: map[string]infisical.SecretRotation{},
 		types:     map[string]string{},
+		clock:     time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -115,7 +129,8 @@ func (b *fakeRotationBackend) handler() http.Handler {
 			b.calls = append(b.calls, "CREATE")
 			b.nextID++
 			id := fmt.Sprintf("00000000-0000-0000-0000-%012d", b.nextID)
-			rotation := infisical.SecretRotation{ID: id}
+			// Create generates the first credentials, so it sets lastRotatedAt.
+			rotation := infisical.SecretRotation{ID: id, LastRotatedAt: b.now()}
 			applyRotationBody(&rotation, body)
 			rotation.ProjectID, _ = body["projectId"].(string)
 			rotation.Environment.Slug, _ = body["environment"].(string)
@@ -153,8 +168,19 @@ func (b *fakeRotationBackend) handler() http.Handler {
 				b.apiError(w, http.StatusInternalServerError, "Failed to rotate secrets: check Rotation status for details.")
 				return
 			}
+			rotation.LastRotatedAt = b.now()
+			b.rotations[id] = rotation
+			if b.rotateFailsAfterSaving {
+				b.apiError(w, http.StatusInternalServerError, "Failed to create audit log")
+				return
+			}
 			b.writeJSON(w, http.StatusOK, map[string]any{"secretRotation": rotation})
 		case len(segments) == 2 && r.Method == http.MethodGet:
+			b.calls = append(b.calls, "GET")
+			if b.getFails {
+				b.apiError(w, http.StatusInternalServerError, "Something went wrong")
+				return
+			}
 			b.writeJSON(w, http.StatusOK, map[string]any{"secretRotation": rotation})
 		case len(segments) == 2 && r.Method == http.MethodPatch:
 			b.calls = append(b.calls, "PATCH")
@@ -419,6 +445,100 @@ func TestSecretRotationFailedRotationKeepsOldVersion(t *testing.T) {
 			}
 			if got := h.model(state).RotationVersion; !got.Equal(types.Int64Value(2)) {
 				t.Fatalf("expected rotation_version 2 after the retry, got %s", got)
+			}
+		})
+	}
+}
+
+// The API can return an error after it saved the new credentials (see fakeRotationBackend). The
+// rotation happened, so the new version is recorded and the next apply does not rotate again.
+func TestSecretRotationRotateErrorAfterCredentialsSaved(t *testing.T) {
+	for _, variant := range rotationVariants {
+		t.Run(variant.name, func(t *testing.T) {
+			h := newRotationHarness(t, variant.newResource)
+			state := h.create(types.Int64Value(1))
+
+			h.backend.rotateFailsAfterSaving = true
+			h.backend.calls = nil
+			resp := h.update(state, func(m *SecretRotationBaseResourceModel) {
+				m.RotationVersion = types.Int64Value(2)
+			})
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("expected no error when the credentials were rotated, got %v", resp.Diagnostics)
+			}
+			if strings.Join(h.backend.calls, ",") != "PATCH,ROTATE,GET" {
+				t.Fatalf("expected PATCH, ROTATE, then a GET to verify, got %v", h.backend.calls)
+			}
+			warnings := resp.Diagnostics.Warnings()
+			if len(warnings) != 1 {
+				t.Fatalf("expected one warning, got %v", resp.Diagnostics)
+			}
+			if detail := warnings[0].Detail(); !strings.Contains(detail, "Failed to create audit log") {
+				t.Errorf("expected the API message in the warning, got %q", detail)
+			}
+			if got := h.model(resp.State).RotationVersion; !got.Equal(types.Int64Value(2)) {
+				t.Fatalf("expected rotation_version 2, got %s", got)
+			}
+
+			h.backend.rotateFailsAfterSaving = false
+			h.backend.calls = nil
+			mustSucceed(t, h.update(resp.State, func(m *SecretRotationBaseResourceModel) {
+				m.Name = types.StringValue("renamed")
+			}))
+			if h.backend.rotateCalls() != 0 {
+				t.Fatalf("expected the next apply not to rotate again, got %v", h.backend.calls)
+			}
+		})
+	}
+}
+
+// When the provider cannot confirm that the credentials were rotated, it reports the rotate error
+// and keeps the old version, so the next apply tries again.
+func TestSecretRotationRotateErrorNotConfirmed(t *testing.T) {
+	bump := func(m *SecretRotationBaseResourceModel) {
+		m.RotationVersion = types.Int64Value(2)
+	}
+
+	cases := []struct {
+		name      string
+		configure func(*fakeRotationBackend)
+		message   string
+	}{
+		{
+			name:      "rotation did not happen",
+			configure: func(b *fakeRotationBackend) { b.rotateFails = true },
+			message:   "Failed to rotate secrets",
+		},
+		{
+			name: "verification read fails",
+			configure: func(b *fakeRotationBackend) {
+				b.rotateFailsAfterSaving = true
+				b.getFails = true
+			},
+			message: "Failed to create audit log",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRotationHarness(t, NewSecretRotationPostgresCredentialsResource)
+			state := h.create(types.Int64Value(1))
+
+			tc.configure(h.backend)
+			h.backend.calls = nil
+			resp := h.update(state, bump)
+			if !resp.Diagnostics.HasError() {
+				t.Fatalf("expected an error when the rotation is not confirmed")
+			}
+			if strings.Join(h.backend.calls, ",") != "PATCH,ROTATE,GET" {
+				t.Fatalf("expected PATCH, ROTATE, then a GET to verify, got %v", h.backend.calls)
+			}
+			rotateError := resp.Diagnostics.Errors()[0]
+			if rotateError.Summary() != "Error rotating secret rotation" || !strings.Contains(rotateError.Detail(), tc.message) {
+				t.Errorf("expected the rotate error, got %q: %q", rotateError.Summary(), rotateError.Detail())
+			}
+			if got := h.model(resp.State).RotationVersion; !got.Equal(types.Int64Value(1)) {
+				t.Errorf("expected rotation_version to stay 1, got %s", got)
 			}
 		})
 	}
