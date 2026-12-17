@@ -478,9 +478,9 @@ func (r *SecretRotationBaseResource) Update(ctx context.Context, req resource.Up
 
 		if err != nil {
 			// An error does not always mean that nothing rotated. The API saves the new credentials
-			// before it writes the audit log and syncs the secrets, and it still returns an error when
-			// one of those steps fails. Recording the old rotation_version then would rotate a second
-			// time on the next apply.
+			// before it writes the audit log, clears the secret cache and queues the secret syncs,
+			// and it still returns an error when one of those steps fails. Recording the old
+			// rotation_version then would rotate a second time on the next apply.
 			if !r.rotatedSince(state.ID.ValueString(), updatedSecretRotation.LastRotatedAt) {
 				resp.Diagnostics.AddError(
 					"Error rotating secret rotation",
@@ -489,11 +489,18 @@ func (r *SecretRotationBaseResource) Update(ctx context.Context, req resource.Up
 				return
 			}
 
-			resp.Diagnostics.AddWarning(
-				"Secret rotation returned an error after rotating",
-				"The credentials were rotated, but the rotate request returned an error: "+err.Error()+
-					". rotation_version was recorded, so the next apply does not rotate again. Check the rotation status in Infisical.",
+			// Record the new rotation_version, but still fail the apply. The steps after the save
+			// did not all run, so resources that depend on this one must not continue as if the
+			// rotation had finished.
+			diags = resp.State.Set(ctx, plan)
+			resp.Diagnostics.Append(diags...)
+			resp.Diagnostics.AddError(
+				"Error rotating secret rotation",
+				"The new credentials were saved, but the rotation did not finish: "+err.Error()+
+					". rotation_version was recorded, so the next apply does not rotate again. "+
+					"Check the rotation status and its secret syncs in Infisical.",
 			)
+			return
 		}
 	}
 

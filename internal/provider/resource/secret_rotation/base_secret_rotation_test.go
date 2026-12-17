@@ -451,7 +451,8 @@ func TestSecretRotationFailedRotationKeepsOldVersion(t *testing.T) {
 }
 
 // The API can return an error after it saved the new credentials (see fakeRotationBackend). The
-// rotation happened, so the new version is recorded and the next apply does not rotate again.
+// apply still fails, because the steps after the save did not all run, but the new version is
+// recorded so the next apply does not rotate a second time.
 func TestSecretRotationRotateErrorAfterCredentialsSaved(t *testing.T) {
 	for _, variant := range rotationVariants {
 		t.Run(variant.name, func(t *testing.T) {
@@ -463,21 +464,21 @@ func TestSecretRotationRotateErrorAfterCredentialsSaved(t *testing.T) {
 			resp := h.update(state, func(m *SecretRotationBaseResourceModel) {
 				m.RotationVersion = types.Int64Value(2)
 			})
-			if resp.Diagnostics.HasError() {
-				t.Fatalf("expected no error when the credentials were rotated, got %v", resp.Diagnostics)
-			}
 			if strings.Join(h.backend.calls, ",") != "PATCH,ROTATE,GET" {
 				t.Fatalf("expected PATCH, ROTATE, then a GET to verify, got %v", h.backend.calls)
 			}
-			warnings := resp.Diagnostics.Warnings()
-			if len(warnings) != 1 {
-				t.Fatalf("expected one warning, got %v", resp.Diagnostics)
+			if !resp.Diagnostics.HasError() {
+				t.Fatalf("expected an error when the rotation did not finish, got %v", resp.Diagnostics)
 			}
-			if detail := warnings[0].Detail(); !strings.Contains(detail, "Failed to create audit log") {
-				t.Errorf("expected the API message in the warning, got %q", detail)
+			rotateError := resp.Diagnostics.Errors()[0]
+			if rotateError.Summary() != "Error rotating secret rotation" {
+				t.Errorf("unexpected error summary %q", rotateError.Summary())
+			}
+			if detail := rotateError.Detail(); !strings.Contains(detail, "Failed to create audit log") || !strings.Contains(detail, "new credentials were saved") {
+				t.Errorf("expected the API message and the saved credentials in the error, got %q", detail)
 			}
 			if got := h.model(resp.State).RotationVersion; !got.Equal(types.Int64Value(2)) {
-				t.Fatalf("expected rotation_version 2, got %s", got)
+				t.Fatalf("expected rotation_version 2 to be recorded, got %s", got)
 			}
 
 			h.backend.rotateFailsAfterSaving = false
