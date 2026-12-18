@@ -197,21 +197,42 @@ func (b *fakeRotationBackend) handler() http.Handler {
 	})
 }
 
-// rotationVariants are the variants the base tests run against, to show that the behavior comes
-// from the base and not from one variant.
-var rotationVariants = []struct {
+// rotationVariant is a variant the base tests run against. parameters builds a valid parameters
+// object for variants whose parameters are not all strings; when it is nil, every parameter gets a
+// placeholder string.
+type rotationVariant struct {
 	name        string
 	newResource func() resource.Resource
-}{
+	parameters  func(t *testing.T) types.Object
+}
+
+// rotationVariants are the variants the base tests run against, to show that the behavior comes
+// from the base and not from one variant.
+var rotationVariants = []rotationVariant{
 	{name: "postgres_credentials", newResource: NewSecretRotationPostgresCredentialsResource},
 	{name: "aws_iam_user_secret", newResource: NewSecretRotationAwsIamUserSecretResource},
+	{name: "cloudflare_api_token", newResource: NewSecretRotationCloudflareApiTokenResource, parameters: func(t *testing.T) types.Object {
+		return cloudflareParameters(t,
+			[]attr.Value{cloudflarePolicy(t, "allow", cloudflareApiTokenPolicyScopeAccount, types.ListNull(types.StringType), "permission-group-1")},
+			types.ListNull(types.StringType),
+			types.ListNull(types.StringType),
+		)
+	}},
 }
 
 type rotationHarness struct {
-	t       *testing.T
-	r       *SecretRotationBaseResource
-	schema  schema.Schema
-	backend *fakeRotationBackend
+	t            *testing.T
+	r            *SecretRotationBaseResource
+	schema       schema.Schema
+	backend      *fakeRotationBackend
+	parametersFn func(t *testing.T) types.Object
+}
+
+func newVariantHarness(t *testing.T, variant rotationVariant) *rotationHarness {
+	t.Helper()
+	h := newRotationHarness(t, variant.newResource)
+	h.parametersFn = variant.parameters
+	return h
 }
 
 func newRotationHarness(t *testing.T, newResource func() resource.Resource) *rotationHarness {
@@ -238,8 +259,8 @@ func newRotationHarness(t *testing.T, newResource func() resource.Resource) *rot
 	return &rotationHarness{t: t, r: r, schema: schemaResp.Schema, backend: backend}
 }
 
-// stringObject fills every attribute of a nested object with a placeholder value. The variants under
-// test only have string attributes in parameters and secrets_mapping.
+// stringObject fills every attribute of a nested object with a placeholder value. It only handles
+// string attributes; a variant with other parameter types sets rotationVariant.parameters.
 func (h *rotationHarness) stringObject(attribute string) types.Object {
 	h.t.Helper()
 	objectType, ok := h.schema.Attributes[attribute].GetType().(types.ObjectType)
@@ -254,6 +275,15 @@ func (h *rotationHarness) stringObject(attribute string) types.Object {
 		values[name] = types.StringValue("tf-" + name)
 	}
 	return types.ObjectValueMust(objectType.AttrTypes, values)
+}
+
+// parameters returns the parameters object the harness creates the rotation with.
+func (h *rotationHarness) parameters() types.Object {
+	h.t.Helper()
+	if h.parametersFn != nil {
+		return h.parametersFn(h.t)
+	}
+	return h.stringObject("parameters")
 }
 
 func (h *rotationHarness) createModel(version types.Int64) SecretRotationBaseResourceModel {
@@ -274,7 +304,7 @@ func (h *rotationHarness) createModel(version types.Int64) SecretRotationBaseRes
 		RotationInterval:    types.Int32Value(30),
 		RotateAtUtc:         &RotateAtUtc{Hours: types.Int64Value(0), Minutes: types.Int64Value(0)},
 		RotationVersion:     version,
-		Parameters:          h.stringObject("parameters"),
+		Parameters:          h.parameters(),
 		SecretsMapping:      h.stringObject("secrets_mapping"),
 		TemporaryParameters: types.ObjectNull(temporaryType.AttrTypes),
 	}
@@ -332,7 +362,7 @@ func mustSucceed(t *testing.T, resp resource.UpdateResponse) tfsdk.State {
 func TestSecretRotationSchemaHasRotationVersion(t *testing.T) {
 	for _, variant := range rotationVariants {
 		t.Run(variant.name, func(t *testing.T) {
-			h := newRotationHarness(t, variant.newResource)
+			h := newVariantHarness(t, variant)
 			attribute, ok := h.schema.Attributes["rotation_version"].(schema.Int64Attribute)
 			if !ok {
 				t.Fatalf("expected rotation_version to be an Int64Attribute")
@@ -350,7 +380,7 @@ func TestSecretRotationSchemaHasRotationVersion(t *testing.T) {
 func TestSecretRotationRotationVersionLifecycle(t *testing.T) {
 	for _, variant := range rotationVariants {
 		t.Run(variant.name, func(t *testing.T) {
-			h := newRotationHarness(t, variant.newResource)
+			h := newVariantHarness(t, variant)
 
 			// Create already generates fresh credentials, so it never calls rotate.
 			state := h.create(types.Int64Value(1))
@@ -412,7 +442,7 @@ func TestSecretRotationRotationVersionLifecycle(t *testing.T) {
 func TestSecretRotationFailedRotationKeepsOldVersion(t *testing.T) {
 	for _, variant := range rotationVariants {
 		t.Run(variant.name, func(t *testing.T) {
-			h := newRotationHarness(t, variant.newResource)
+			h := newVariantHarness(t, variant)
 			state := h.create(types.Int64Value(1))
 
 			h.backend.rotateFails = true
@@ -456,7 +486,7 @@ func TestSecretRotationFailedRotationKeepsOldVersion(t *testing.T) {
 func TestSecretRotationRotateErrorAfterCredentialsSaved(t *testing.T) {
 	for _, variant := range rotationVariants {
 		t.Run(variant.name, func(t *testing.T) {
-			h := newRotationHarness(t, variant.newResource)
+			h := newVariantHarness(t, variant)
 			state := h.create(types.Int64Value(1))
 
 			h.backend.rotateFailsAfterSaving = true
@@ -609,7 +639,7 @@ func TestSecretRotationModifyPlanRejectsDecrease(t *testing.T) {
 func TestSecretRotationRead(t *testing.T) {
 	for _, variant := range rotationVariants {
 		t.Run(variant.name, func(t *testing.T) {
-			h := newRotationHarness(t, variant.newResource)
+			h := newVariantHarness(t, variant)
 			ctx := context.Background()
 			state := h.create(types.Int64Value(5))
 
@@ -623,7 +653,7 @@ func TestSecretRotationRead(t *testing.T) {
 			if !read.RotationVersion.Equal(types.Int64Value(5)) {
 				t.Errorf("expected Read to keep rotation_version 5, got %s", read.RotationVersion)
 			}
-			if !read.Parameters.Equal(h.stringObject("parameters")) || !read.SecretsMapping.Equal(h.stringObject("secrets_mapping")) {
+			if !read.Parameters.Equal(h.parameters()) || !read.SecretsMapping.Equal(h.stringObject("secrets_mapping")) {
 				t.Errorf("expected Read to map parameters and secrets_mapping from the API")
 			}
 
@@ -693,7 +723,7 @@ func TestSecretRotationDeleteNotFound(t *testing.T) {
 func TestSecretRotationUpdateDisablesAutoRotation(t *testing.T) {
 	for _, variant := range rotationVariants {
 		t.Run(variant.name, func(t *testing.T) {
-			h := newRotationHarness(t, variant.newResource)
+			h := newVariantHarness(t, variant)
 			ctx := context.Background()
 			state := h.create(types.Int64Null())
 
