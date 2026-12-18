@@ -99,7 +99,7 @@ func (r *alertResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				},
 			},
 			"project_id": schema.StringAttribute{
-				Description: "The ID of the project the resource belongs to. Required for project level resources, and must be omitted for organization level ones. Not used by these resource types, so leave it out: " + strings.Join(alertResourceTypesWhere(func(traits alertResourceTypeTraits) bool { return traits.resolvesProject }), ", ") + ".",
+				Description: "The ID of the project the resource belongs to. Required for project level resources, and must be omitted for organization level ones. Always required for these resource types: " + strings.Join(alertResourceTypesWhere(func(traits alertResourceTypeTraits) bool { return traits.requiresProject }), ", ") + ". Not used by these resource types, so leave it out: " + strings.Join(alertResourceTypesWhere(func(traits alertResourceTypeTraits) bool { return traits.resolvesProject }), ", ") + ".",
 				Optional:    true,
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
@@ -201,6 +201,9 @@ func validateAttributesForResourceType(ctx context.Context, config tfsdk.Config,
 	}
 	if traits.resolvesProject {
 		rules[1].presence, rules[1].reason = attributeForbidden, "don't use a project_id"
+	}
+	if traits.requiresProject {
+		rules[1].presence, rules[1].reason = attributeRequired, "belong to a project"
 	}
 
 	for _, rule := range rules {
@@ -362,6 +365,11 @@ func (r *alertResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	var state alertResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if state.ID.ValueString() == "" {
+		resp.State.RemoveResource(ctx)
 		return
 	}
 

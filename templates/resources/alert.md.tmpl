@@ -33,12 +33,22 @@ Set `event_type` in full or without the `resource_type` prefix: both name the sa
 | `cert-manager.signer` | `certificate.expiry` | `cert-manager.signer.certificate.expiry` | `alert_before_days` (1 to 365), optional `daily_reminder`, optional filters |
 | `secret.rotation` | `failed` | `secret.rotation.failed` | None |
 | `secret.sync` | `failed` | `secret.sync.failed` | None |
+| `secret.access-policy` | `access-requested` | `secret.access-policy.access-requested` | None |
+| `secret.access-policy` | `access-request-approved` | `secret.access-policy.access-request-approved` | None |
+| `secret.access-policy` | `access-request-denied` | `secret.access-policy.access-request-denied` | None |
+| `secret.access-policy` | `access-request-bypassed` | `secret.access-policy.access-request-bypassed` | None |
+| `secret.change-policy` | `change-requested` | `secret.change-policy.change-requested` | None |
+| `secret.change-policy` | `change-request-approved` | `secret.change-policy.change-request-approved` | None |
+| `secret.change-policy` | `change-request-rejected` | `secret.change-policy.change-request-rejected` | None |
+| `secret.change-policy` | `change-request-bypassed` | `secret.change-policy.change-request-bypassed` | None |
 
 The optional filters of `cert-manager` events are `application_ids`, `profile_ids` and `sources`, and the optional filter of `cert-manager.signer` events is `signer_ids`. See the [Certificate alerts guide](../guides/certificate_alerts) for the certificate alerts in detail.
 
 A `secret.rotation` alert fires when a scheduled rotation fails after all of its retries. A rotation created in the Infisical UI gets one by default that emails the project's admins, but a rotation created through Terraform has no alert until you add one.
 
 A `secret.sync` alert fires when a sync, import or removal operation fails after its retries. It requires Infisical v0.167.12 or later. Syncs created through Terraform have no failure alert until you add one. Omit `project_id`, which Infisical resolves from the sync, and use the sync's project ID for `project-admins` or `project-members` recipients. If an alert already exists for the sync and event, import it by its alert ID instead of creating a duplicate.
+
+A `secret.access-policy` or `secret.change-policy` alert watches an access or change approval policy. Set `resource_id` to the policy ID and `project_id` to the policy's project. Infisical emails a policy's approvers only through these alerts, so give every policy an alert for its requested event (`access-requested` or `change-requested`) with an `approvers` recipient whose `id` is the project ID. On a requested event, that recipient reaches the approvers of the step the request just reached, and on any other event, all of the request's approvers. The `access-request-bypassed` event fires when someone uses break-glass to get access without approval, and `change-request-bypassed` when someone merges a change request without the approvals it needs. Policies that existed when Infisical added these alerts, and policies created in the Infisical UI, already have alerts for the requested and bypassed events that email all approvers. A policy can only have one alert per event, so import those by their alert ID instead of declaring new ones.
 
 {{ .SchemaMarkdown | trimspace }}
 

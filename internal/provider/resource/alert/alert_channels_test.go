@@ -872,8 +872,10 @@ func TestValidateRecipientTypesForResourceType(t *testing.T) {
 		return m
 	}
 
-	if diags := validateRecipientTypesForResourceType(ctx, alertConfig(t, s, model(alertResourceTypeCertManagerApplication)), alertResourceTypeCertManagerApplication); diags.HasError() {
-		t.Errorf("email recipient on an application alert: diagnostics = %v, want none", diags)
+	for _, resourceType := range []string{alertResourceTypeCertManagerApplication, alertResourceTypeSecretAccessPolicy, alertResourceTypeSecretChangePolicy} {
+		if diags := validateRecipientTypesForResourceType(ctx, alertConfig(t, s, model(resourceType)), resourceType); diags.HasError() {
+			t.Errorf("email recipient on a %s alert: diagnostics = %v, want none", resourceType, diags)
+		}
 	}
 
 	for _, resourceType := range []string{alertResourceTypeIdentityAuthentication, "secret.sync"} {
@@ -906,7 +908,7 @@ func TestValidateProjectRecipientsForResourceType(t *testing.T) {
 	}
 
 	for _, recipientType := range []string{AlertRecipientTypeProjectAdmins, AlertRecipientTypeProjectMembers} {
-		for _, resourceType := range []string{alertResourceTypeSecretRotation, "secret.sync"} {
+		for _, resourceType := range []string{alertResourceTypeSecretRotation, "secret.sync", alertResourceTypeSecretAccessPolicy, alertResourceTypeSecretChangePolicy} {
 			if diags := validateRecipientTypesForResourceType(ctx, alertConfig(t, s, model(resourceType, recipientType)), resourceType); diags.HasError() {
 				t.Errorf("%s on a %s alert: diagnostics = %v, want none", recipientType, resourceType, diags)
 			}
@@ -921,6 +923,43 @@ func TestValidateProjectRecipientsForResourceType(t *testing.T) {
 			if got := errorPath(t, diags); !got.Equal(want) {
 				t.Errorf("%s on a %s alert: error path = %v, want %v", recipientType, resourceType, got, want)
 			}
+		}
+	}
+}
+
+// Core accepts approvers only from providers that can find a request's approvers, which are the two approval
+// policy providers.
+func TestValidateApproverRecipientsForResourceType(t *testing.T) {
+	ctx := context.Background()
+	s := alertSchema(t)
+
+	model := func(resourceType string) alertResourceModel {
+		m := alertModel(t, map[string]alertChannelModel{"approvers": {
+			ID:      types.StringValue("channel-1"),
+			Name:    types.StringValue("Approvers"),
+			Enabled: types.BoolValue(true),
+			Email: emailChannel(t,
+				alertChannelRecipientModel{Type: types.StringValue(AlertRecipientTypeApprovers), ID: types.StringValue("project-1")},
+			),
+		}})
+		m.ResourceType = types.StringValue(resourceType)
+		return m
+	}
+
+	for _, resourceType := range []string{alertResourceTypeSecretAccessPolicy, alertResourceTypeSecretChangePolicy} {
+		if diags := validateRecipientTypesForResourceType(ctx, alertConfig(t, s, model(resourceType)), resourceType); diags.HasError() {
+			t.Errorf("approvers on a %s alert: diagnostics = %v, want none", resourceType, diags)
+		}
+	}
+
+	for _, resourceType := range []string{alertResourceTypeSecretSync, alertResourceTypeSecretRotation, alertResourceTypeIdentityAuthentication, alertResourceTypeCertManagerApplication} {
+		diags := validateRecipientTypesForResourceType(ctx, alertConfig(t, s, model(resourceType)), resourceType)
+		if !diags.HasError() {
+			t.Fatalf("approvers on a %s alert: no error, want one", resourceType)
+		}
+		want := path.Root("channels").AtMapKey("approvers").AtName("email").AtName("recipients")
+		if got := errorPath(t, diags); !got.Equal(want) {
+			t.Errorf("approvers on a %s alert: error path = %v, want %v", resourceType, got, want)
 		}
 	}
 }

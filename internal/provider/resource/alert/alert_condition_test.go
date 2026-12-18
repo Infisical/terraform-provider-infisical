@@ -49,6 +49,9 @@ func TestResolveAlertEvent(t *testing.T) {
 		{alertResourceTypeSecretRotation, "failed", alertEventTypeSecretRotationFailed},
 		{"secret.sync", "failed", "secret.sync.failed"},
 		{"secret.sync", "secret.sync.failed", "secret.sync.failed"},
+		{alertResourceTypeSecretAccessPolicy, "access-requested", alertEventTypeSecretAccessRequested},
+		{alertResourceTypeSecretAccessPolicy, alertEventTypeSecretAccessRequestBypassed, alertEventTypeSecretAccessRequestBypassed},
+		{alertResourceTypeSecretChangePolicy, "change-request-rejected", alertEventTypeSecretChangeRequestRejected},
 	}
 	for _, c := range cases {
 		event, ok := resolveAlertEvent(c.resourceType, c.eventType)
@@ -63,6 +66,8 @@ func TestResolveAlertEvent(t *testing.T) {
 		{alertResourceTypeIdentityAuthentication, "certificate.expiry"},
 		{"secret.sync", alertEventTypeSecretRotationFailed},
 		{alertResourceTypeSecretRotation, "secret.sync.failed"},
+		{alertResourceTypeSecretChangePolicy, alertEventTypeSecretAccessRequested},
+		{alertResourceTypeSecretAccessPolicy, "change-requested"},
 	} {
 		if event, ok := resolveAlertEvent(c.resourceType, c.eventType); ok {
 			t.Errorf("resolveAlertEvent(%q, %q) = %q, want no event", c.resourceType, c.eventType, event.eventType)

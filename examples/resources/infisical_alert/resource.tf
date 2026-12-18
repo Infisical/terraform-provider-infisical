@@ -172,3 +172,45 @@ resource "infisical_alert" "sync_failed" {
     }
   }
 }
+
+# Email an access policy's approvers when someone requests access under it. Approvers are emailed
+# only through alerts, and a policy created through Terraform has none until you add them.
+resource "infisical_alert" "prod_access_requested" {
+  resource_type = "secret.access-policy"
+  resource_id   = "<your-access-approval-policy-id>"
+  project_id    = "<your-project-id>" # Required for approval policy alerts
+  name          = "Access requested"
+  event_type    = "access-requested"
+
+  channels = {
+    approvers = {
+      name = "Approvers"
+      email = {
+        # Reaches the approvers of the step the request just reached.
+        recipients = [{ type = "approvers", id = "<your-project-id>" }]
+      }
+    }
+  }
+}
+
+# Tell the approvers and the security team when someone merges a change request without the
+# approvals it needs.
+resource "infisical_alert" "prod_changes_bypassed" {
+  resource_type = "secret.change-policy"
+  resource_id   = "<your-secret-approval-policy-id>"
+  project_id    = "<your-project-id>"
+  name          = "Merged without approval"
+  event_type    = "change-request-bypassed"
+
+  channels = {
+    approvers = {
+      name = "Approvers and security"
+      email = {
+        recipients = [
+          { type = "approvers", id = "<your-project-id>" },
+          { type = "group", id = "<your-security-group-id>" },
+        ]
+      }
+    }
+  }
+}
