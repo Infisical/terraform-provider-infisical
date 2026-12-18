@@ -67,6 +67,7 @@ output "identity_id_by_name" {
 - `auth_modes` (List of String) The authentication methods configured on the identity
 - `custom_role_id` (String) The ID of the custom organization role assigned to the identity. Null if the identity has a predefined role.
 - `has_delete_protection` (Boolean) Whether the identity has delete protection enabled
+- `is_disabled` (Boolean) Whether the identity is disabled. A disabled identity cannot log in with any auth method, and Infisical refuses its existing access tokens. Always false on an Infisical version that does not support disabling machine identities.
 - `metadata` (Attributes List) The metadata associated with the identity (see [below for nested schema](#nestedatt--metadata))
 - `org_id` (String) The ID of the organization the identity belongs to
 - `role` (String) The organization role assigned to the identity. For custom roles, this is the role slug.

@@ -124,6 +124,7 @@ type OrgIdentity struct {
 type Identity struct {
 	Name                string    `json:"name"`
 	HasDeleteProtection bool      `json:"hasDeleteProtection"`
+	IsDisabled          bool      `json:"isDisabled"`
 	ID                  string    `json:"id"`
 	AuthMethods         []string  `json:"authMethods"`
 	CreatedAt           time.Time `json:"createdAt"`
@@ -1488,6 +1489,7 @@ type UpdateProjectEnvironmentResponse struct {
 type CreateUpdateIdentity struct {
 	Name                string      `json:"name"`
 	HasDeleteProtection bool        `json:"hasDeleteProtection"`
+	IsDisabled          bool        `json:"isDisabled"`
 	ID                  string      `json:"id"`
 	AuthMethods         []string    `json:"authMethods"`
 	CreatedAt           time.Time   `json:"createdAt"`
@@ -1503,6 +1505,7 @@ type CreateMetaEntry struct {
 type CreateIdentityRequest struct {
 	Name                string            `json:"name"`
 	HasDeleteProtection bool              `json:"hasDeleteProtection"`
+	IsDisabled          *bool             `json:"isDisabled,omitempty"`
 	OrgID               string            `json:"organizationId"`
 	Role                string            `json:"role"`
 	Metadata            []CreateMetaEntry `json:"metadata,omitempty"`
@@ -1522,6 +1525,20 @@ type UpdateIdentityRequest struct {
 
 type UpdateIdentityResponse struct {
 	Identity CreateUpdateIdentity `json:"identity"`
+}
+
+type UpdateIdentityStatusRequest struct {
+	IdentityID string `json:"-"`
+	IsDisabled bool   `json:"isDisabled"`
+}
+
+type IdentityStatus struct {
+	ID         string `json:"id"`
+	IsDisabled bool   `json:"isDisabled"`
+}
+
+type UpdateIdentityStatusResponse struct {
+	Identity IdentityStatus `json:"identity"`
 }
 
 type DeleteIdentityRequest struct {
@@ -1600,6 +1617,7 @@ type SearchIdentitiesV2Membership struct {
 		ID                  string   `json:"id"`
 		Name                string   `json:"name"`
 		HasDeleteProtection bool     `json:"hasDeleteProtection"`
+		IsDisabled          bool     `json:"isDisabled"`
 		OrgID               string   `json:"orgId"`
 		AuthMethods         []string `json:"authMethods"`
 	} `json:"identity"`
@@ -3979,6 +3997,7 @@ type ProjectScopedIdentity struct {
 	OrgID               string      `json:"orgId"`
 	ProjectID           string      `json:"projectId"`
 	HasDeleteProtection bool        `json:"hasDeleteProtection"`
+	IsDisabled          bool        `json:"isDisabled"`
 	AuthMethods         []string    `json:"authMethods"`
 	CreatedAt           time.Time   `json:"createdAt"`
 	UpdatedAt           time.Time   `json:"updatedAt"`
@@ -3989,6 +4008,7 @@ type CreateProjectScopedIdentityRequest struct {
 	ProjectID           string                              `json:"-"`
 	Name                string                              `json:"name"`
 	HasDeleteProtection bool                                `json:"hasDeleteProtection"`
+	IsDisabled          *bool                               `json:"isDisabled,omitempty"`
 	Metadata            []CreateMetaEntry                   `json:"metadata,omitempty"`
 	Roles               []CreateProjectIdentityRequestRoles `json:"roles,omitempty"`
 }
@@ -4016,6 +4036,14 @@ type UpdateProjectScopedIdentityRequest struct {
 
 type UpdateProjectScopedIdentityResponse struct {
 	Identity ProjectScopedIdentity `json:"identity"`
+}
+
+// UpdateProjectScopedIdentityStatusRequest disables or enables a project-scoped identity.
+// IsDisabled has no omitempty, because false (enable) is a value the endpoint must receive.
+type UpdateProjectScopedIdentityStatusRequest struct {
+	ProjectID  string `json:"-"`
+	IdentityID string `json:"-"`
+	IsDisabled bool   `json:"isDisabled"`
 }
 
 type DeleteProjectScopedIdentityRequest struct {

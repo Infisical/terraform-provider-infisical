@@ -26,6 +26,8 @@ resource "infisical_project_scoped_identity" "example" {
   project_id            = infisical_project.example.id
   name                  = "my-project-identity"
   has_delete_protection = false
+  # Set to true to block the identity's access without deleting it.
+  is_disabled = false
 
   roles = [
     {
