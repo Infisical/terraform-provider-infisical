@@ -24,6 +24,8 @@ resource "infisical_secret_rotation_aws_iam_user_secret" "aws-iam-user-secret" {
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   parameters = {
     user_name = "<aws-iam-user-name>"
     region    = "<aws-region>" # e.g. us-east-1

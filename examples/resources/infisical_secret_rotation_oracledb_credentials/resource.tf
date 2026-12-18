@@ -24,6 +24,8 @@ resource "infisical_secret_rotation_oracledb_credentials" "oracledb-credentials"
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   parameters = {
     username1 = "INFISICAL_USER_1"
     username2 = "INFISICAL_USER_2"

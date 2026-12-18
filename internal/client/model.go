@@ -3069,6 +3069,9 @@ type SecretRotation struct {
 
 	RotationInterval int32                      `json:"rotationInterval"`
 	RotateAtUtc      *SecretRotationRotateAtUtc `json:"rotateAtUtc,omitempty"`
+	// LastRotatedAt only moves when a rotation saves new credentials, so it tells whether a
+	// rotate call that returned an error still rotated.
+	LastRotatedAt time.Time `json:"lastRotatedAt"`
 
 	Parameters          map[string]any `json:"parameters"`
 	SecretsMapping      map[string]any `json:"secretsMapping"`
@@ -3111,12 +3114,14 @@ type UpdateSecretRotationRequest struct {
 	Provider SecretRotationProvider
 	ID       string
 
-	Name                string `json:"name,omitempty"`
-	Description         string `json:"description"`
-	AutoRotationEnabled bool   `json:"isAutoRotationEnabled,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description"`
+	// Always sent: the API keeps the current value when a field is missing, so omitempty would
+	// make it impossible to turn auto rotation off.
+	AutoRotationEnabled bool   `json:"isAutoRotationEnabled"`
 	ConnectionID        string `json:"connectionId,omitempty"`
 
-	RotationInterval int32                     `json:"rotationInterval,omitempty"`
+	RotationInterval int32                     `json:"rotationInterval"`
 	RotateAtUtc      SecretRotationRotateAtUtc `json:"rotateAtUtc,omitempty"`
 
 	Parameters          map[string]any `json:"parameters,omitempty"`
@@ -3134,6 +3139,15 @@ type DeleteSecretRotationRequest struct {
 }
 
 type DeleteSecretRotationResponse struct {
+	SecretRotation SecretRotation `json:"secretRotation"`
+}
+
+type RotateSecretRotationRequest struct {
+	Provider SecretRotationProvider
+	ID       string
+}
+
+type RotateSecretRotationResponse struct {
 	SecretRotation SecretRotation `json:"secretRotation"`
 }
 

@@ -24,6 +24,8 @@ resource "infisical_secret_rotation_litellm_api_key" "litellm-api-key" {
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   parameters = {
     name    = "<litellm-api-key-name>"
     team_id = "<litellm-team-id>"       # Optional

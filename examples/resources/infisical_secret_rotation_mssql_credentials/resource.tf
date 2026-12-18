@@ -24,6 +24,8 @@ resource "infisical_secret_rotation_mssql_credentials" "mssql-credentials" {
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   parameters = {
     username1 = "infisical_user_1"
     username2 = "infisical_user_2"

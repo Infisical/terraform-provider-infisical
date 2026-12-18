@@ -24,6 +24,8 @@ resource "infisical_secret_rotation_auth0_client_secret" "auth0-client-secret" {
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   parameters = {
     client_id = "<auth0-application-client-id>"
   }

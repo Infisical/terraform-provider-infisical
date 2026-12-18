@@ -25,6 +25,8 @@ resource "infisical_secret_rotation_ldap_password" "example" {
   secret_path   = "<secret-path>" # Root folder is /
   connection_id = "<app-connection-id>"
 
+  # rotation_version = 1 # Increment to rotate the secrets immediately
+
   auto_rotation_enabled = true
   rotation_interval     = 30 # days
 
