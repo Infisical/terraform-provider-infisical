@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 func alertSchema(t *testing.T) schema.Schema {
@@ -473,11 +474,14 @@ func TestValidateProjectIDForResourceType(t *testing.T) {
 		projectID    types.String
 		wantError    bool
 	}{
-		"application alert with a project":    {alertResourceTypeCertManagerApplication, types.StringValue("project-1"), true},
-		"application alert without a project": {alertResourceTypeCertManagerApplication, types.StringNull(), false},
-		"project level identity alert":        {alertResourceTypeIdentityAuthentication, types.StringValue("project-1"), false},
-		"sync alert with a project":           {"secret.sync", types.StringValue("project-1"), true},
-		"sync alert without a project":        {"secret.sync", types.StringNull(), false},
+		"application alert with a project":      {alertResourceTypeCertManagerApplication, types.StringValue("project-1"), true},
+		"application alert without a project":   {alertResourceTypeCertManagerApplication, types.StringNull(), false},
+		"project level identity alert":          {alertResourceTypeIdentityAuthentication, types.StringValue("project-1"), false},
+		"sync alert with a project":             {"secret.sync", types.StringValue("project-1"), true},
+		"sync alert without a project":          {"secret.sync", types.StringNull(), false},
+		"access policy alert with a project":    {alertResourceTypeSecretAccessPolicy, types.StringValue("project-1"), false},
+		"access policy alert without a project": {alertResourceTypeSecretAccessPolicy, types.StringNull(), true},
+		"change policy alert without a project": {alertResourceTypeSecretChangePolicy, types.StringNull(), true},
 	}
 
 	for name, c := range cases {
@@ -512,6 +516,10 @@ func TestSetStateFromAlertProjectID(t *testing.T) {
 		"sync alert": {
 			alert: infisical.Alert{ResourceType: "secret.sync", EventType: "secret.sync.failed"},
 			want:  types.StringNull(),
+		},
+		"access policy alert": {
+			alert: infisical.Alert{ResourceType: alertResourceTypeSecretAccessPolicy, EventType: alertEventTypeSecretAccessRequested},
+			want:  types.StringValue(projectID),
 		},
 	}
 
@@ -696,4 +704,163 @@ func as[T any](t *testing.T, value any) T {
 		t.Fatalf("got %T, want %T", value, want)
 	}
 	return typed
+}
+
+// Core's approval policy alert providers can't work out the project from the policy, so the create request must
+// carry projectId, and every read returns it. Their events take no condition.
+func TestApprovalPolicyAlertLifecycle(t *testing.T) {
+	ctx := context.Background()
+	s := alertSchema(t)
+	const alertID = "6f1c1f43-2b3e-4a8f-9d5c-1a2b3c4d5e6f"
+	const alertJSON = `{"alert":{
+		"id":"` + alertID + `","name":"Change requested","resourceType":"secret.change-policy","resourceId":"policy-1",
+		"eventType":"secret.change-policy.change-requested","condition":null,"enabled":true,"orgId":"org-1","projectId":"project-1",
+		"channels":[{"id":"channel-1","name":"Approvers","channelType":"email","enabled":true,
+		"config":{},"recipients":[{"principalType":"approvers","principalId":"project-1"}]}]
+	}}`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/alerts":
+			var body struct {
+				ResourceType string          `json:"resourceType"`
+				ResourceID   string          `json:"resourceId"`
+				ProjectID    string          `json:"projectId"`
+				EventType    string          `json:"eventType"`
+				Condition    json.RawMessage `json:"condition"`
+				Channels     []struct {
+					Recipients []struct {
+						PrincipalType string `json:"principalType"`
+						PrincipalID   string `json:"principalId"`
+					} `json:"recipients"`
+				} `json:"channels"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decoding the create request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if body.ResourceType != "secret.change-policy" || body.ResourceID != "policy-1" || body.ProjectID != "project-1" ||
+				body.EventType != alertEventTypeSecretChangeRequested || (len(body.Condition) > 0 && string(body.Condition) != "null") {
+				t.Errorf("unexpected create request: %+v", body)
+			}
+			if len(body.Channels) != 1 || len(body.Channels[0].Recipients) != 1 ||
+				body.Channels[0].Recipients[0].PrincipalType != AlertRecipientTypeApprovers || body.Channels[0].Recipients[0].PrincipalID != "project-1" {
+				t.Errorf("unexpected channels in create request: %+v", body.Channels)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/alerts/"+alertID:
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/alerts/gone":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			if _, err := w.Write([]byte(`{"statusCode":404,"message":"Alert with ID 'gone' not found","error":"NotFound"}`)); err != nil {
+				t.Errorf("writing the not found response: %v", err)
+			}
+			return
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(alertJSON)); err != nil {
+			t.Errorf("writing the alert response: %v", err)
+		}
+	}))
+	defer server.Close()
+	r := &alertResource{client: &infisical.Client{Config: infisical.Config{HttpClient: resty.New().SetBaseURL(server.URL)}}}
+
+	readState := func(t *testing.T, state tfsdk.State) alertResourceModel {
+		t.Helper()
+		read := &resource.ReadResponse{State: state}
+		r.Read(ctx, resource.ReadRequest{State: state}, read)
+		if read.Diagnostics.HasError() {
+			t.Fatalf("Read() diagnostics = %v", read.Diagnostics)
+		}
+		var model alertResourceModel
+		if diags := read.State.Get(ctx, &model); diags.HasError() {
+			t.Fatalf("reading alert state: %v", diags)
+		}
+		return model
+	}
+	checkState := func(t *testing.T, state alertResourceModel, channelKey string) {
+		t.Helper()
+		if state.ID.ValueString() != alertID || state.ResourceType.ValueString() != "secret.change-policy" ||
+			state.ResourceID.ValueString() != "policy-1" || state.ProjectID.ValueString() != "project-1" || state.OrgID.ValueString() != "org-1" {
+			t.Errorf("unexpected alert state: %+v", state)
+		}
+		if state.EventType.ValueString() != alertEventTypeSecretChangeRequested || state.Condition != nil {
+			t.Errorf("unexpected event or condition: %+v", state)
+		}
+		channel, ok := state.Channels[channelKey]
+		if !ok || channel.ID.ValueString() != "channel-1" || channel.Email == nil {
+			t.Fatalf("channel %q missing or wrong: %v", channelKey, state.Channels)
+		}
+		var recipients []alertChannelRecipientModel
+		if diags := channel.Email.Recipients.ElementsAs(ctx, &recipients, false); diags.HasError() {
+			t.Fatalf("reading recipients: %v", diags)
+		}
+		if len(recipients) != 1 || recipients[0].Type.ValueString() != AlertRecipientTypeApprovers || recipients[0].ID.ValueString() != "project-1" {
+			t.Errorf("unexpected recipients: %+v", recipients)
+		}
+	}
+
+	t.Run("create and read", func(t *testing.T) {
+		model := alertModel(t, map[string]alertChannelModel{"approvers": {
+			Name:    types.StringValue("Approvers"),
+			Enabled: types.BoolValue(true),
+			Email: emailChannel(t, alertChannelRecipientModel{
+				Type: types.StringValue(AlertRecipientTypeApprovers), ID: types.StringValue("project-1"),
+			}),
+		}})
+		model.ResourceType = types.StringValue(alertResourceTypeSecretChangePolicy)
+		model.ResourceID = types.StringValue("policy-1")
+		model.ProjectID = types.StringValue("project-1")
+		model.ID = types.StringUnknown()
+		model.OrgID = types.StringUnknown()
+		model.Name = types.StringValue("Change requested")
+		model.EventType = newAlertEventTypeValue("change-requested")
+		model.Condition = nil
+
+		created := &resource.CreateResponse{State: tfsdk.State{Schema: s}}
+		r.Create(ctx, resource.CreateRequest{Plan: alertPlan(t, s, model)}, created)
+		if created.Diagnostics.HasError() {
+			t.Fatalf("Create() diagnostics = %v", created.Diagnostics)
+		}
+		state := readState(t, created.State)
+		checkState(t, state, "approvers")
+		if state.EventType.ValueString() == "change-requested" {
+			t.Errorf("event_type kept the short form after a read, want the full event type from the API")
+		}
+	})
+
+	t.Run("import from the ID alone", func(t *testing.T) {
+		imported := &resource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)}}
+		r.ImportState(ctx, resource.ImportStateRequest{ID: alertID}, imported)
+		if imported.Diagnostics.HasError() {
+			t.Fatalf("ImportState() diagnostics = %v", imported.Diagnostics)
+		}
+		// An imported channel is keyed by its name in Infisical.
+		checkState(t, readState(t, imported.State), "Approvers")
+	})
+
+	t.Run("read of a deleted alert removes it from state", func(t *testing.T) {
+		model := alertModel(t, map[string]alertChannelModel{})
+		model.ID = types.StringValue("gone")
+		read := &resource.ReadResponse{State: alertState(t, s, model)}
+		r.Read(ctx, resource.ReadRequest{State: read.State}, read)
+		if read.Diagnostics.HasError() || !read.State.Raw.IsNull() {
+			t.Errorf("Read() of a deleted alert: diagnostics = %v, state removed = %v, want no error and removed", read.Diagnostics, read.State.Raw.IsNull())
+		}
+	})
+
+	t.Run("read without an ID removes it from state", func(t *testing.T) {
+		model := alertModel(t, map[string]alertChannelModel{})
+		model.ID = types.StringValue("")
+		read := &resource.ReadResponse{State: alertState(t, s, model)}
+		r.Read(ctx, resource.ReadRequest{State: read.State}, read)
+		if read.Diagnostics.HasError() || !read.State.Raw.IsNull() {
+			t.Errorf("Read() without an ID: diagnostics = %v, state removed = %v, want no error and removed", read.Diagnostics, read.State.Raw.IsNull())
+		}
+	})
 }

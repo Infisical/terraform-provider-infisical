@@ -21,6 +21,8 @@ const (
 	alertResourceTypeCertManagerSigner      = "cert-manager.signer"
 	alertResourceTypeSecretRotation         = "secret.rotation"
 	alertResourceTypeSecretSync             = "secret.sync"
+	alertResourceTypeSecretAccessPolicy     = "secret.access-policy"
+	alertResourceTypeSecretChangePolicy     = "secret.change-policy"
 
 	alertEventTypeIdentityAuthenticationExpiry            = "identity.authentication.expiry"
 	alertEventTypeIdentityAuthenticationAuthMethodChanged = "identity.authentication.auth-method-changed"
@@ -39,13 +41,25 @@ const (
 
 	alertEventTypeSecretRotationFailed = "secret.rotation.failed"
 	alertEventTypeSecretSyncFailed     = "secret.sync.failed"
+
+	alertEventTypeSecretAccessRequested       = "secret.access-policy.access-requested"
+	alertEventTypeSecretAccessRequestApproved = "secret.access-policy.access-request-approved"
+	alertEventTypeSecretAccessRequestDenied   = "secret.access-policy.access-request-denied"
+	alertEventTypeSecretAccessRequestBypassed = "secret.access-policy.access-request-bypassed"
+
+	alertEventTypeSecretChangeRequested       = "secret.change-policy.change-requested"
+	alertEventTypeSecretChangeRequestApproved = "secret.change-policy.change-request-approved"
+	alertEventTypeSecretChangeRequestRejected = "secret.change-policy.change-request-rejected"
+	alertEventTypeSecretChangeRequestBypassed = "secret.change-policy.change-request-bypassed"
 )
 
 type alertResourceTypeTraits struct {
-	resolvesProject         bool
-	allowsEmailRecipients   bool
-	allowsProjectRecipients bool
-	scopeWide               bool
+	resolvesProject          bool
+	requiresProject          bool
+	allowsEmailRecipients    bool
+	allowsProjectRecipients  bool
+	allowsApproverRecipients bool
+	scopeWide                bool
 }
 
 var alertResourceTypes = map[string]alertResourceTypeTraits{
@@ -55,6 +69,9 @@ var alertResourceTypes = map[string]alertResourceTypeTraits{
 	alertResourceTypeCertManagerSigner:      {resolvesProject: true, allowsEmailRecipients: true, scopeWide: true},
 	alertResourceTypeSecretRotation:         {resolvesProject: true, allowsProjectRecipients: true},
 	alertResourceTypeSecretSync:             {resolvesProject: true, allowsProjectRecipients: true},
+	// Core's approval policy alert providers can't work out the project from the policy, so they need project_id.
+	alertResourceTypeSecretAccessPolicy: {requiresProject: true, allowsEmailRecipients: true, allowsProjectRecipients: true, allowsApproverRecipients: true},
+	alertResourceTypeSecretChangePolicy: {requiresProject: true, allowsEmailRecipients: true, allowsProjectRecipients: true, allowsApproverRecipients: true},
 }
 
 type alertEvent struct {
@@ -97,6 +114,16 @@ var alertEvents = []alertEvent{
 
 	{resourceType: alertResourceTypeSecretRotation, eventType: alertEventTypeSecretRotationFailed},
 	{resourceType: alertResourceTypeSecretSync, eventType: alertEventTypeSecretSyncFailed},
+
+	{resourceType: alertResourceTypeSecretAccessPolicy, eventType: alertEventTypeSecretAccessRequested},
+	{resourceType: alertResourceTypeSecretAccessPolicy, eventType: alertEventTypeSecretAccessRequestApproved},
+	{resourceType: alertResourceTypeSecretAccessPolicy, eventType: alertEventTypeSecretAccessRequestDenied},
+	{resourceType: alertResourceTypeSecretAccessPolicy, eventType: alertEventTypeSecretAccessRequestBypassed},
+
+	{resourceType: alertResourceTypeSecretChangePolicy, eventType: alertEventTypeSecretChangeRequested},
+	{resourceType: alertResourceTypeSecretChangePolicy, eventType: alertEventTypeSecretChangeRequestApproved},
+	{resourceType: alertResourceTypeSecretChangePolicy, eventType: alertEventTypeSecretChangeRequestRejected},
+	{resourceType: alertResourceTypeSecretChangePolicy, eventType: alertEventTypeSecretChangeRequestBypassed},
 }
 
 func alertResourceTypesWhere(match func(alertResourceTypeTraits) bool) []string {
