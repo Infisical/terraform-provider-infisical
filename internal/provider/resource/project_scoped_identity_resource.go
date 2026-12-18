@@ -343,23 +343,37 @@ func (r *ProjectScopedIdentityResource) Update(ctx context.Context, req resource
 		return
 	}
 
+	// The status call runs first: disabling is a containment action, so a failure in an unrelated
+	// field must not block it, and a refused status call leaves nothing half applied.
+	if isDisabled := identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled); isDisabled != nil {
+		status, err := r.client.UpdateProjectScopedIdentityStatus(infisical.UpdateProjectScopedIdentityStatusRequest{
+			ProjectID:  state.ProjectID.ValueString(),
+			IdentityID: state.ID.ValueString(),
+			IsDisabled: *isDisabled,
+		})
+		if err != nil {
+			addIdentityStatusError(&resp.Diagnostics, *isDisabled, err)
+			return
+		}
+		state.IsDisabled = types.BoolValue(status.IsDisabled)
+	}
+
 	identity, err := r.client.UpdateProjectScopedIdentity(infisical.UpdateProjectScopedIdentityRequest{
 		ProjectID:           state.ProjectID.ValueString(),
 		IdentityID:          state.ID.ValueString(),
 		Name:                plan.Name.ValueString(),
 		HasDeleteProtection: plan.HasDeleteProtection.ValueBool(),
-		IsDisabled:          identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled),
 		Metadata:            buildMetadataFromPlan(plan.Metadata),
 	})
 	if err != nil {
+		// Keep the status change in state, so the next plan does not offer to apply it again.
+		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 		resp.Diagnostics.AddError(
 			"Error updating project-scoped identity",
 			"Couldn't update project-scoped identity in Infisical, unexpected error: "+err.Error(),
 		)
 		return
 	}
-
-	addIdentityIsDisabledNotAppliedError(&resp.Diagnostics, plan.IsDisabled, identity.IsDisabled)
 
 	if err := r.client.UpdateProjectScopedIdentityRoles(infisical.UpdateProjectScopedIdentityRolesRequest{
 		ProjectID:  state.ProjectID.ValueString(),

@@ -49,8 +49,6 @@ const identityIsDisabledDescription = "Whether the identity is disabled. A disab
 	"To change this value, the provider's identity needs the Edit permission on identities and a role that is not less privileged than the target identity. " +
 	"Requires an Infisical version that supports disabling machine identities."
 
-// identityIsDisabledForUpdate sends isDisabled only when it changes, because the API refuses the
-// field for an identity owned by another organization, even when the value is unchanged.
 func identityIsDisabledForUpdate(plan, state types.Bool) *bool {
 	if plan.Equal(state) {
 		return nil
@@ -58,8 +56,22 @@ func identityIsDisabledForUpdate(plan, state types.Bool) *bool {
 	return tfpkg.BoolPtrIfKnown(plan)
 }
 
+func addIdentityStatusError(diags *diag.Diagnostics, isDisabled bool, err error) {
+	if err == infisical.ErrNotFound {
+		diags.AddError(
+			"Error updating identity status",
+			fmt.Sprintf("Couldn't set is_disabled to %t: Infisical returned 404 for the identity status endpoint. The identity was deleted, or the Infisical instance is on a version that does not support disabling machine identities. Upgrade Infisical, or remove is_disabled from the configuration.", isDisabled),
+		)
+		return
+	}
+	diags.AddError(
+		"Error updating identity status",
+		"Couldn't update identity status in Infisical, unexpected error: "+err.Error(),
+	)
+}
+
 // addIdentityIsDisabledNotAppliedError reports an older Infisical version that silently ignored
-// is_disabled, so an identity the user asked to disable is not left enabled without an error.
+// isDisabled on create, so an identity the user asked to disable is not left enabled without an error.
 func addIdentityIsDisabledNotAppliedError(diags *diag.Diagnostics, planned types.Bool, actual bool) {
 	if planned.IsNull() || planned.IsUnknown() || planned.ValueBool() == actual {
 		return
@@ -343,24 +355,35 @@ func (r *IdentityResource) Update(ctx context.Context, req resource.UpdateReques
 		}
 	}
 
+	if isDisabled := identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled); isDisabled != nil {
+		status, err := r.client.UpdateIdentityStatus(infisical.UpdateIdentityStatusRequest{
+			IdentityID: state.ID.ValueString(),
+			IsDisabled: *isDisabled,
+		})
+		if err != nil {
+			addIdentityStatusError(&resp.Diagnostics, *isDisabled, err)
+			return
+		}
+		state.IsDisabled = types.BoolValue(status.Identity.IsDisabled)
+	}
+
 	orgIdentity, err := r.client.UpdateIdentity(infisical.UpdateIdentityRequest{
 		IdentityID:          state.ID.ValueString(),
 		Name:                plan.Name.ValueString(),
 		HasDeleteProtection: plan.HasDeleteProtection.ValueBool(),
-		IsDisabled:          identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled),
 		Role:                plan.Role.ValueString(),
 		Metadata:            metadata,
 	})
 
 	if err != nil {
+		// Keep the status change in state, so the next plan does not offer to apply it again.
+		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 		resp.Diagnostics.AddError(
 			"Error updating identity",
 			"Couldn't update identity from Infisical, unexpected error: "+err.Error(),
 		)
 		return
 	}
-
-	addIdentityIsDisabledNotAppliedError(&resp.Diagnostics, plan.IsDisabled, orgIdentity.Identity.IsDisabled)
 
 	plan.HasDeleteProtection = types.BoolValue(orgIdentity.Identity.HasDeleteProtection)
 	plan.IsDisabled = types.BoolValue(orgIdentity.Identity.IsDisabled)

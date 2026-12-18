@@ -133,10 +133,9 @@ func TestSearchIdentitiesByNameDoesNotDisguiseFailureAsAbsence(t *testing.T) {
 	}
 }
 
-// isDisabled has three states on the wire: left out, true and false. A plain bool with omitempty
-// could never send false, and a plain bool without it would send false on every update, which the
-// API refuses for an identity that another organization owns.
-func TestIdentityRequestsSendIsDisabledOnlyWhenSet(t *testing.T) {
+// On create, isDisabled has three states on the wire: left out, true and false. A plain bool with
+// omitempty could never send false, so the create requests use a pointer.
+func TestIdentityCreateRequestsSendIsDisabledOnlyWhenSet(t *testing.T) {
 	enabled, disabled := false, true
 
 	for name, tc := range map[string]struct {
@@ -150,23 +149,112 @@ func TestIdentityRequestsSendIsDisabledOnlyWhenSet(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			for _, request := range []any{
 				CreateIdentityRequest{IsDisabled: tc.isDisabled},
-				UpdateIdentityRequest{IsDisabled: tc.isDisabled},
 				CreateProjectScopedIdentityRequest{IsDisabled: tc.isDisabled},
-				UpdateProjectScopedIdentityRequest{IsDisabled: tc.isDisabled},
 			} {
-				encoded, err := json.Marshal(request)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var body map[string]json.RawMessage
-				if err := json.Unmarshal(encoded, &body); err != nil {
-					t.Fatal(err)
-				}
-				if got := string(body["isDisabled"]); got != tc.want {
+				if got := string(encodedField(t, request, "isDisabled")); got != tc.want {
 					t.Errorf("%T: expected isDisabled %q, got %q", request, tc.want, got)
 				}
 			}
 		})
+	}
+}
+
+// The identity update endpoints drop isDisabled without an error, so sending it there would hide
+// a missing status call.
+func TestIdentityUpdateRequestsDoNotSendIsDisabled(t *testing.T) {
+	for _, request := range []any{
+		UpdateIdentityRequest{IdentityID: "i1", Name: "ci"},
+		UpdateProjectScopedIdentityRequest{IdentityID: "i1", Name: "ci"},
+	} {
+		if got := encodedField(t, request, "isDisabled"); got != nil {
+			t.Errorf("%T: expected no isDisabled, got %s", request, got)
+		}
+	}
+}
+
+func encodedField(t *testing.T, request any, field string) json.RawMessage {
+	t.Helper()
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &body); err != nil {
+		t.Fatal(err)
+	}
+	return body[field]
+}
+
+// statusServer stands in for an identity status endpoint and records the request it received.
+func statusServer(t *testing.T, status int, response string) (Client, *http.Request, *[]byte) {
+	t.Helper()
+	var received http.Request
+	var body []byte
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		received = *r
+		body, _ = io.ReadAll(r.Body)
+		jsonResponse(status, response)(w, r)
+	})
+	return client, &received, &body
+}
+
+func TestUpdateIdentityStatusSendsFalse(t *testing.T) {
+	client, received, body := statusServer(t, http.StatusOK, `{"identity":{"id":"i1","name":"ci","isDisabled":false}}`)
+
+	response, err := client.UpdateIdentityStatus(UpdateIdentityStatusRequest{IdentityID: "i1", IsDisabled: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if received.Method != http.MethodPatch || received.URL.Path != "/api/v1/identities/i1/status" {
+		t.Errorf("expected PATCH /api/v1/identities/i1/status, got %s %s", received.Method, received.URL.Path)
+	}
+	if string(*body) != `{"isDisabled":false}` {
+		t.Errorf("expected body {\"isDisabled\":false}, got %s", *body)
+	}
+	if response.Identity.ID != "i1" || response.Identity.IsDisabled {
+		t.Errorf("unexpected response %+v", response.Identity)
+	}
+}
+
+func TestUpdateProjectScopedIdentityStatusSendsTrue(t *testing.T) {
+	client, received, body := statusServer(t, http.StatusOK, `{"identity":{"id":"i1","projectId":"p1","isDisabled":true}}`)
+
+	identity, err := client.UpdateProjectScopedIdentityStatus(UpdateProjectScopedIdentityStatusRequest{ProjectID: "p1", IdentityID: "i1", IsDisabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if received.Method != http.MethodPatch || received.URL.Path != "/api/v1/projects/p1/identities/i1/status" {
+		t.Errorf("expected PATCH /api/v1/projects/p1/identities/i1/status, got %s %s", received.Method, received.URL.Path)
+	}
+	if string(*body) != `{"isDisabled":true}` {
+		t.Errorf("expected body {\"isDisabled\":true}, got %s", *body)
+	}
+	if !identity.IsDisabled {
+		t.Error("expected isDisabled to be decoded from the response")
+	}
+}
+
+func TestIdentityStatusReportsNotFound(t *testing.T) {
+	notFound := `{"statusCode":404,"message":"Route PATCH:/api/v1/identities/i1/status not found"}`
+
+	client, _, _ := statusServer(t, http.StatusNotFound, notFound)
+	if _, err := client.UpdateIdentityStatus(UpdateIdentityStatusRequest{IdentityID: "i1"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("org: expected ErrNotFound, got %v", err)
+	}
+
+	client, _, _ = statusServer(t, http.StatusNotFound, notFound)
+	if _, err := client.UpdateProjectScopedIdentityStatus(UpdateProjectScopedIdentityStatusRequest{ProjectID: "p1", IdentityID: "i1"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("project: expected ErrNotFound, got %v", err)
+	}
+}
+
+func TestIdentityStatusKeepsAPIErrors(t *testing.T) {
+	client, _, _ := statusServer(t, http.StatusBadRequest, `{"statusCode":400,"message":"Machine identity 'ci' belongs to another organization."}`)
+
+	_, err := client.UpdateIdentityStatus(UpdateIdentityStatusRequest{IdentityID: "i1", IsDisabled: true})
+	var apiErr *infisicalerrors.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest {
+		t.Errorf("expected a 400 APIError, got %v", err)
 	}
 }
 

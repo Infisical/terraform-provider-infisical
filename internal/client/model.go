@@ -1519,13 +1519,26 @@ type UpdateIdentityRequest struct {
 	IdentityID          string            `json:"identityId"`
 	Name                string            `json:"name,omitempty"`
 	HasDeleteProtection bool              `json:"hasDeleteProtection"`
-	IsDisabled          *bool             `json:"isDisabled,omitempty"`
 	Role                string            `json:"role,omitempty"`
 	Metadata            []CreateMetaEntry `json:"metadata"`
 }
 
 type UpdateIdentityResponse struct {
 	Identity CreateUpdateIdentity `json:"identity"`
+}
+
+type UpdateIdentityStatusRequest struct {
+	IdentityID string `json:"-"`
+	IsDisabled bool   `json:"isDisabled"`
+}
+
+type IdentityStatus struct {
+	ID         string `json:"id"`
+	IsDisabled bool   `json:"isDisabled"`
+}
+
+type UpdateIdentityStatusResponse struct {
+	Identity IdentityStatus `json:"identity"`
 }
 
 type DeleteIdentityRequest struct {
@@ -4004,12 +4017,19 @@ type UpdateProjectScopedIdentityRequest struct {
 	IdentityID          string            `json:"-"`
 	Name                string            `json:"name,omitempty"`
 	HasDeleteProtection bool              `json:"hasDeleteProtection"`
-	IsDisabled          *bool             `json:"isDisabled,omitempty"`
 	Metadata            []CreateMetaEntry `json:"metadata"`
 }
 
 type UpdateProjectScopedIdentityResponse struct {
 	Identity ProjectScopedIdentity `json:"identity"`
+}
+
+// UpdateProjectScopedIdentityStatusRequest disables or enables a project-scoped identity.
+// IsDisabled has no omitempty, because false (enable) is a value the endpoint must receive.
+type UpdateProjectScopedIdentityStatusRequest struct {
+	ProjectID  string `json:"-"`
+	IdentityID string `json:"-"`
+	IsDisabled bool   `json:"isDisabled"`
 }
 
 type DeleteProjectScopedIdentityRequest struct {
