@@ -29,6 +29,8 @@ type fakeIdentityStatusBackend struct {
 	ownedByOtherOrg   bool
 	noStatusRoute     bool
 	updateFails       bool
+	rolesFail         bool
+	enableFails       bool
 	calls             []string
 	statusBodies      []string
 	updateHadDisabled bool
@@ -81,6 +83,10 @@ func (b *fakeIdentityStatusBackend) status(w http.ResponseWriter, r *http.Reques
 		b.apiError(w, http.StatusBadRequest, "Machine identity 'ci' belongs to another organization. Only the organization that owns it can disable or enable it.")
 		return
 	}
+	if b.enableFails && !*body.IsDisabled {
+		b.apiError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
 	b.disabled = *body.IsDisabled
 	// The status response has no authMethods or metadata.
 	identity := b.identity()
@@ -117,6 +123,10 @@ func (b *fakeIdentityStatusBackend) handler() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/identities/{id}/status", record("status", b.status))
 	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/identities/{id}", record("update", b.update))
 	mux.HandleFunc("PATCH /api/v1/projects/{projectId}/memberships/identities/{id}", record("roles", func(w http.ResponseWriter, _ *http.Request) {
+		if b.rolesFail {
+			b.apiError(w, http.StatusInternalServerError, "Something went wrong")
+			return
+		}
 		b.writeJSON(w, http.StatusOK, map[string]any{})
 	}))
 	mux.HandleFunc("GET /api/v1/projects/{projectId}/memberships/identities/{id}", record("membership", func(w http.ResponseWriter, _ *http.Request) {
@@ -228,7 +238,8 @@ func TestIdentityUpdateEnablesThroughStatusEndpoint(t *testing.T) {
 		t.Fatal(resp.Diagnostics)
 	}
 
-	assertCalls(t, backend, "status", "update")
+	// Enabling runs after the identity update, so a failed update never leaves it enabled.
+	assertCalls(t, backend, "update", "status")
 	if len(backend.statusBodies) != 1 || backend.statusBodies[0] != `{"isDisabled":false}` {
 		t.Errorf("expected status body {\"isDisabled\":false}, got %v", backend.statusBodies)
 	}
@@ -299,6 +310,46 @@ func TestIdentityUpdateKeepsStatusWhenUpdateFails(t *testing.T) {
 	}
 }
 
+// When the identity update fails, the enable is never sent: the identity stays disabled with its old role.
+func TestIdentityUpdateDoesNotEnableWhenUpdateFails(t *testing.T) {
+	backend := &fakeIdentityStatusBackend{t: t, disabled: true, updateFails: true}
+
+	resp := updateOrgIdentity(t, backend, true, false)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error")
+	}
+	assertCalls(t, backend, "update")
+	if !backend.disabled {
+		t.Error("expected the identity to stay disabled in Infisical")
+	}
+	if got := stateIsDisabled(t, resp.State); !got.ValueBool() {
+		t.Errorf("expected is_disabled true in state, got %s", got)
+	}
+}
+
+// When the enable itself fails, state keeps the update that landed and is_disabled stays true,
+// so the next plan offers only the enable.
+func TestIdentityUpdateKeepsWritesWhenEnableFails(t *testing.T) {
+	backend := &fakeIdentityStatusBackend{t: t, disabled: true, enableFails: true}
+
+	resp := updateOrgIdentity(t, backend, true, false)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error")
+	}
+	assertCalls(t, backend, "update", "status")
+
+	var model IdentityResourceModel
+	if diags := resp.State.Get(context.Background(), &model); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if !model.IsDisabled.ValueBool() {
+		t.Error("expected is_disabled true in state after the enable failed")
+	}
+	if model.Name.ValueString() != "ci-renamed" {
+		t.Errorf("expected the updated name in state, got %q", model.Name.ValueString())
+	}
+}
+
 func projectScopedIdentityModel(isDisabled bool) ProjectScopedIdentityResourceModel {
 	return ProjectScopedIdentityResourceModel{
 		ID:                  types.StringValue(testStatusIdentityID),
@@ -346,6 +397,66 @@ func TestProjectScopedIdentityUpdateDisablesThroughStatusEndpoint(t *testing.T) 
 	}
 	if backend.updateHadDisabled {
 		t.Error("the identity update PATCH must not carry isDisabled")
+	}
+	var model ProjectScopedIdentityResourceModel
+	if diags := resp.State.Get(context.Background(), &model); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if !model.IsDisabled.ValueBool() {
+		t.Error("expected is_disabled true in state")
+	}
+}
+
+// updateProjectScopedIdentity runs Update from a state with stateDisabled to a plan with planDisabled.
+func updateProjectScopedIdentity(t *testing.T, backend *fakeIdentityStatusBackend, stateDisabled, planDisabled bool) resource.UpdateResponse {
+	t.Helper()
+	r := &ProjectScopedIdentityResource{client: backend.client()}
+	s := resourceSchema(t, r)
+
+	state := tfsdk.State{Schema: s}
+	if diags := state.Set(context.Background(), projectScopedIdentityModel(stateDisabled)); diags.HasError() {
+		t.Fatal(diags)
+	}
+	plan := tfsdk.Plan{Schema: s}
+	if diags := plan.Set(context.Background(), projectScopedIdentityModel(planDisabled)); diags.HasError() {
+		t.Fatal(diags)
+	}
+
+	resp := resource.UpdateResponse{State: tfsdk.State{Schema: s}}
+	r.Update(context.Background(), resource.UpdateRequest{Plan: plan, State: state}, &resp)
+	return resp
+}
+
+func TestProjectScopedIdentityUpdateEnablesAfterRoles(t *testing.T) {
+	backend := &fakeIdentityStatusBackend{t: t, disabled: true}
+
+	resp := updateProjectScopedIdentity(t, backend, true, false)
+	if resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
+	}
+
+	assertCalls(t, backend, "update", "roles", "membership", "status")
+	var model ProjectScopedIdentityResourceModel
+	if diags := resp.State.Get(context.Background(), &model); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if model.IsDisabled.ValueBool() {
+		t.Error("expected is_disabled false in state")
+	}
+}
+
+// When the role write fails, the enable is never sent: the identity stays disabled with its old roles.
+func TestProjectScopedIdentityUpdateDoesNotEnableWhenRolesFail(t *testing.T) {
+	backend := &fakeIdentityStatusBackend{t: t, disabled: true, rolesFail: true}
+
+	resp := updateProjectScopedIdentity(t, backend, true, false)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("expected an error")
+	}
+
+	assertCalls(t, backend, "update", "roles", "membership")
+	if !backend.disabled {
+		t.Error("expected the identity to stay disabled in Infisical")
 	}
 	var model ProjectScopedIdentityResourceModel
 	if diags := resp.State.Get(context.Background(), &model); diags.HasError() {

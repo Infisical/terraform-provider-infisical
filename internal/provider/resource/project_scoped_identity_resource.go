@@ -343,16 +343,18 @@ func (r *ProjectScopedIdentityResource) Update(ctx context.Context, req resource
 		return
 	}
 
-	// The status call runs first: disabling is a containment action, so a failure in an unrelated
-	// field must not block it, and a refused status call leaves nothing half applied.
-	if isDisabled := identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled); isDisabled != nil {
+	// Disabling is a containment action, so it runs first and a failure in an unrelated field can't block
+	// it. Enabling runs last, so a failed write never leaves the identity enabled with roles that the
+	// plan was going to lower.
+	isDisabled := identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled)
+	if isDisabled != nil && *isDisabled {
 		status, err := r.client.UpdateProjectScopedIdentityStatus(infisical.UpdateProjectScopedIdentityStatusRequest{
 			ProjectID:  state.ProjectID.ValueString(),
 			IdentityID: state.ID.ValueString(),
-			IsDisabled: *isDisabled,
+			IsDisabled: true,
 		})
 		if err != nil {
-			addIdentityStatusError(&resp.Diagnostics, *isDisabled, err)
+			addIdentityStatusError(&resp.Diagnostics, true, err)
 			return
 		}
 		state.IsDisabled = types.BoolValue(status.IsDisabled)
@@ -423,6 +425,21 @@ func (r *ProjectScopedIdentityResource) Update(ctx context.Context, req resource
 		plan.Metadata = metadataFromAPI(identity.Metadata)
 	}
 	plan.Roles = tfpkg.OrderAPIRolesByPlan(plan.Roles, tfpkg.MapAPIRolesToIdentityModel(membership.Membership.Roles))
+
+	if isDisabled != nil && !*isDisabled {
+		status, err := r.client.UpdateProjectScopedIdentityStatus(infisical.UpdateProjectScopedIdentityStatusRequest{
+			ProjectID:  state.ProjectID.ValueString(),
+			IdentityID: state.ID.ValueString(),
+			IsDisabled: false,
+		})
+		if err != nil {
+			// The other writes landed and the identity is still disabled, so the next plan offers only the enable.
+			resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+			addIdentityStatusError(&resp.Diagnostics, false, err)
+			return
+		}
+		plan.IsDisabled = types.BoolValue(status.IsDisabled)
+	}
 
 	diags = resp.State.Set(ctx, plan)
 	resp.Diagnostics.Append(diags...)

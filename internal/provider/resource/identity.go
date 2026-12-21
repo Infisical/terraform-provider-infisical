@@ -355,13 +355,16 @@ func (r *IdentityResource) Update(ctx context.Context, req resource.UpdateReques
 		}
 	}
 
-	if isDisabled := identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled); isDisabled != nil {
+	// Disabling runs before the other writes and enabling after them, so a failed write never leaves
+	// the identity enabled with permissions that the plan was going to lower.
+	isDisabled := identityIsDisabledForUpdate(plan.IsDisabled, state.IsDisabled)
+	if isDisabled != nil && *isDisabled {
 		status, err := r.client.UpdateIdentityStatus(infisical.UpdateIdentityStatusRequest{
 			IdentityID: state.ID.ValueString(),
-			IsDisabled: *isDisabled,
+			IsDisabled: true,
 		})
 		if err != nil {
-			addIdentityStatusError(&resp.Diagnostics, *isDisabled, err)
+			addIdentityStatusError(&resp.Diagnostics, true, err)
 			return
 		}
 		state.IsDisabled = types.BoolValue(status.Identity.IsDisabled)
@@ -396,6 +399,20 @@ func (r *IdentityResource) Update(ctx context.Context, req resource.UpdateReques
 		plan.AuthModes = types.ListValueMust(types.StringType, elements)
 	} else {
 		plan.AuthModes = types.ListNull(types.StringType)
+	}
+
+	if isDisabled != nil && !*isDisabled {
+		status, err := r.client.UpdateIdentityStatus(infisical.UpdateIdentityStatusRequest{
+			IdentityID: state.ID.ValueString(),
+			IsDisabled: false,
+		})
+		if err != nil {
+			// The other writes landed and the identity is still disabled, so the next plan offers only the enable.
+			resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+			addIdentityStatusError(&resp.Diagnostics, false, err)
+			return
+		}
+		plan.IsDisabled = types.BoolValue(status.Identity.IsDisabled)
 	}
 
 	diags = resp.State.Set(ctx, plan)
