@@ -123,6 +123,14 @@ resource "infisical_identity" "token-auth" {
   org_id = "<org_id>"
 }
 
+# A disabled identity keeps its roles and auth methods, but it cannot log in and its access tokens are refused.
+resource "infisical_identity" "disabled" {
+  name        = "suspended-service"
+  role        = "member"
+  org_id      = "<org_id>"
+  is_disabled = true
+}
+
 resource "infisical_identity_token_auth" "token-auth" {
   identity_id = infisical_identity.token-auth.id
 }
@@ -152,6 +160,7 @@ output "token-auth-token" {
 ### Optional
 
 - `has_delete_protection` (Boolean) Whether the identity has delete protection, defaults to false
+- `is_disabled` (Boolean) Whether the identity is disabled. A disabled identity cannot log in with any auth method, and Infisical refuses its existing access tokens until it is enabled again. Defaults to false, so an apply re-enables an identity that was disabled outside of Terraform. If you disable identities outside of Terraform, for example in the Infisical UI during an incident, add `is_disabled` to `lifecycle.ignore_changes`. To change this value, the provider's identity needs the Edit permission on identities and a role that is not less privileged than the target identity. Requires an Infisical version that supports disabling machine identities.
 - `metadata` (Attributes Set) The metadata associated with this identity (see [below for nested schema](#nestedatt--metadata))
 
 ### Read-Only

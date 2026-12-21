@@ -91,6 +91,7 @@ Read-Only:
 - `custom_role_id` (String) The ID of the custom role assigned to the identity. Null if the identity has a predefined role.
 - `has_delete_protection` (Boolean) Whether the identity has delete protection enabled
 - `id` (String) The ID of the identity
+- `is_disabled` (Boolean) Whether the identity is disabled. A disabled identity cannot log in with any auth method, and Infisical refuses its existing access tokens. Always false on an Infisical version that does not support disabling machine identities.
 - `name` (String) The name of the identity
 - `org_id` (String) The ID of the organization the identity belongs to
 - `project_id` (String) The ID of the project that owns the identity. Null for organization identities.

@@ -13,6 +13,7 @@ const (
 	operationUpdateProjectScopedIdentity        = "CallUpdateProjectScopedIdentity"
 	operationDeleteProjectScopedIdentity        = "CallDeleteProjectScopedIdentity"
 	operationUpdateProjectScopedIdentityRoles   = "CallUpdateProjectScopedIdentityRoles"
+	operationUpdateProjectScopedIdentityStatus  = "CallUpdateProjectScopedIdentityStatus"
 	operationGetProjectScopedIdentityMembership = "CallGetProjectScopedIdentityMembership"
 )
 
@@ -77,6 +78,32 @@ func (client Client) UpdateProjectScopedIdentity(request UpdateProjectScopedIden
 
 	if httpResponse.IsError() {
 		return ProjectScopedIdentity{}, errors.NewAPIErrorWithResponse(operationUpdateProjectScopedIdentity, httpResponse, nil)
+	}
+
+	return response.Identity, nil
+}
+
+// UpdateProjectScopedIdentityStatus disables or enables a project-scoped identity. The identity
+// update endpoint does not accept isDisabled; the status endpoint is the only way to change it after create.
+func (client Client) UpdateProjectScopedIdentityStatus(request UpdateProjectScopedIdentityStatusRequest) (ProjectScopedIdentity, error) {
+	var response UpdateProjectScopedIdentityResponse
+	httpResponse, err := client.Config.HttpClient.
+		R().
+		SetResult(&response).
+		SetHeader("User-Agent", USER_AGENT).
+		SetBody(request).
+		Patch(fmt.Sprintf("api/v1/projects/%s/identities/%s/status", url.PathEscape(request.ProjectID), url.PathEscape(request.IdentityID)))
+
+	if err != nil {
+		return ProjectScopedIdentity{}, errors.NewGenericRequestError(operationUpdateProjectScopedIdentityStatus, err)
+	}
+
+	if httpResponse.StatusCode() == http.StatusNotFound {
+		return ProjectScopedIdentity{}, ErrNotFound
+	}
+
+	if httpResponse.IsError() {
+		return ProjectScopedIdentity{}, errors.NewAPIErrorWithResponse(operationUpdateProjectScopedIdentityStatus, httpResponse, nil)
 	}
 
 	return response.Identity, nil

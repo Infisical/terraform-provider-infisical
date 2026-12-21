@@ -2,16 +2,18 @@ package infisicalclient
 
 import (
 	"net/http"
+	"net/url"
 	"terraform-provider-infisical/internal/errors"
 )
 
 const (
-	operationGetIdentity      = "CallGetIdentity"
-	operationSearchIdentities = "CallSearchIdentities"
-	operationListIdentitiesV2 = "CallListIdentitiesV2"
-	operationCreateIdentity   = "CallCreateIdentity"
-	operationUpdateIdentity   = "CallUpdateIdentity"
-	operationDeleteIdentity   = "CallDeleteIdentity"
+	operationGetIdentity          = "CallGetIdentity"
+	operationSearchIdentities     = "CallSearchIdentities"
+	operationListIdentitiesV2     = "CallListIdentitiesV2"
+	operationCreateIdentity       = "CallCreateIdentity"
+	operationUpdateIdentity       = "CallUpdateIdentity"
+	operationUpdateIdentityStatus = "CallUpdateIdentityStatus"
+	operationDeleteIdentity       = "CallDeleteIdentity"
 )
 
 // searchIdentitiesPageSize is the largest page the search endpoint accepts.
@@ -156,6 +158,30 @@ func (client Client) UpdateIdentity(request UpdateIdentityRequest) (UpdateIdenti
 	return body, nil
 }
 
+func (client Client) UpdateIdentityStatus(request UpdateIdentityStatusRequest) (UpdateIdentityStatusResponse, error) {
+	var body UpdateIdentityStatusResponse
+	response, err := client.Config.HttpClient.
+		R().
+		SetResult(&body).
+		SetHeader("User-Agent", USER_AGENT).
+		SetBody(request).
+		Patch("api/v1/identities/" + url.PathEscape(request.IdentityID) + "/status")
+
+	if err != nil {
+		return UpdateIdentityStatusResponse{}, errors.NewGenericRequestError(operationUpdateIdentityStatus, err)
+	}
+
+	if response.StatusCode() == http.StatusNotFound {
+		return UpdateIdentityStatusResponse{}, ErrNotFound
+	}
+
+	if response.IsError() {
+		return UpdateIdentityStatusResponse{}, errors.NewAPIErrorWithResponse(operationUpdateIdentityStatus, response, nil)
+	}
+
+	return body, nil
+}
+
 func (client Client) DeleteIdentity(request DeleteIdentityRequest) (DeleteIdentityResponse, error) {
 	var body DeleteIdentityResponse
 	response, err := client.Config.HttpClient.
@@ -167,6 +193,10 @@ func (client Client) DeleteIdentity(request DeleteIdentityRequest) (DeleteIdenti
 
 	if err != nil {
 		return DeleteIdentityResponse{}, errors.NewGenericRequestError(operationDeleteIdentity, err)
+	}
+
+	if response.StatusCode() == http.StatusNotFound {
+		return DeleteIdentityResponse{}, ErrNotFound
 	}
 
 	if response.IsError() {
