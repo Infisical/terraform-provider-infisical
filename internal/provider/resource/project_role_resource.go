@@ -7,6 +7,7 @@ import (
 	"strings"
 	infisical "terraform-provider-infisical/internal/client"
 	pkg "terraform-provider-infisical/internal/pkg/modifiers"
+	infisicalstrings "terraform-provider-infisical/internal/pkg/strings"
 	infisicaltf "terraform-provider-infisical/internal/pkg/terraform"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -407,6 +408,11 @@ func (r *projectRoleResource) Read(ctx context.Context, req resource.ReadRequest
 		return
 	}
 
+	if state.ID.ValueString() == "" {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+
 	// Permissions V1
 	if !state.Permissions.IsNull() {
 		project, err := r.getProject(state)
@@ -617,7 +623,12 @@ func (r *projectRoleResource) Read(ctx context.Context, req resource.ReadRequest
 			}
 
 			if conditions, ok := permMap["conditions"].(map[string]any); ok {
-				conditionsBytes, err := json.Marshal(conditions)
+				priorConditions := types.StringNull()
+				if i < len(state.PermissionsV2) {
+					priorConditions = state.PermissionsV2[i].Conditions
+				}
+
+				entry.Conditions, err = projectRoleConditionsForState(priorConditions, conditions)
 				if err != nil {
 					resp.Diagnostics.AddError(
 						"Error reading project role",
@@ -625,8 +636,6 @@ func (r *projectRoleResource) Read(ctx context.Context, req resource.ReadRequest
 					)
 					return
 				}
-
-				entry.Conditions = types.StringValue(string(conditionsBytes))
 			}
 
 			permissions[i] = entry
@@ -908,4 +917,24 @@ func (r *projectRoleResource) ImportState(ctx context.Context, req resource.Impo
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), projectRole.Role.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("slug"), projectRole.Role.Slug)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("project_id"), projectRole.Role.ProjectID)...)
+}
+
+// projectRoleConditionsForState returns the state value for the conditions that the API returned for a
+// permission. The API returns compact JSON. When it means the same as the prior state, keep the prior
+// text: the configuration can format the JSON in another way (a heredoc, spaces), the plan keeps the
+// configured text, and replacing it would show a change on every plan.
+func projectRoleConditionsForState(prior types.String, apiConditions map[string]any) (types.String, error) {
+	conditionsBytes, err := json.Marshal(apiConditions)
+	if err != nil {
+		return types.StringNull(), err
+	}
+	fromApi := string(conditionsBytes)
+
+	if !prior.IsNull() && !prior.IsUnknown() {
+		if normalizedPrior, err := infisicalstrings.NormalizeJSON(prior.ValueString()); err == nil && normalizedPrior == fromApi {
+			return prior, nil
+		}
+	}
+
+	return types.StringValue(fromApi), nil
 }
