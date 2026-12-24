@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	infisical "terraform-provider-infisical/internal/client"
+	"terraform-provider-infisical/internal/pkg/customtypes"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -112,7 +113,7 @@ func secretTestState(t *testing.T, s schema.Schema, id string, value types.Strin
 		FolderPath:     types.StringValue("/app"),
 		EnvSlug:        types.StringValue("dev"),
 		WorkspaceId:    types.StringValue("project-id"),
-		Value:          value,
+		Value:          customtypes.SecretValue{StringValue: value},
 		ValueWO:        types.StringNull(),
 		ValueWOVersion: valueWOVersion,
 		LastUpdated:    types.StringNull(),
@@ -229,7 +230,7 @@ func TestSecretImportReadsValueOnlyWhenNotWriteOnly(t *testing.T) {
 
 			importState := tfsdk.State{Schema: s}
 			if diags := importState.Set(ctx, &secretResourceModel{
-				Value:          types.StringNull(),
+				Value:          customtypes.NewSecretValueNull(),
 				ValueWO:        types.StringNull(),
 				ValueWOVersion: types.Int64Null(),
 				Tags:           types.SetNull(types.StringType),
@@ -246,14 +247,14 @@ func TestSecretImportReadsValueOnlyWhenNotWriteOnly(t *testing.T) {
 			if len(backend.viewSecretValue) != 1 || backend.viewSecretValue[0] != tc.wantView {
 				t.Fatalf("expected one read with viewSecretValue=%s, got %v", tc.wantView, backend.viewSecretValue)
 			}
-			var value types.String
+			var value customtypes.SecretValue
 			var woVersion types.Int64
 			resp.Diagnostics.Append(resp.State.GetAttribute(ctx, path.Root("value"), &value)...)
 			resp.Diagnostics.Append(resp.State.GetAttribute(ctx, path.Root("value_wo_version"), &woVersion)...)
 			if resp.Diagnostics.HasError() {
 				t.Fatal(resp.Diagnostics)
 			}
-			if !value.Equal(tc.wantValue) || !woVersion.Equal(tc.wantWOVersion) {
+			if !value.StringValue.Equal(tc.wantValue) || !woVersion.Equal(tc.wantWOVersion) {
 				t.Errorf("expected value %v and value_wo_version %v, got %v and %v", tc.wantValue, tc.wantWOVersion, value, woVersion)
 			}
 		})

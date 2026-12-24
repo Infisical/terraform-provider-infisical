@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	infisical "terraform-provider-infisical/internal/client"
+	"terraform-provider-infisical/internal/pkg/customtypes"
 	pkg "terraform-provider-infisical/internal/pkg/strings"
 	"time"
 
@@ -46,18 +47,18 @@ type SecretReminder struct {
 
 // secretResourceSourceModel describes the data source data model.
 type secretResourceModel struct {
-	FolderPath     types.String    `tfsdk:"folder_path"`
-	EnvSlug        types.String    `tfsdk:"env_slug"`
-	Name           types.String    `tfsdk:"name"`
-	SecretReminder *SecretReminder `tfsdk:"secret_reminder"`
-	Value          types.String    `tfsdk:"value"`
-	ValueWO        types.String    `tfsdk:"value_wo"`
-	ValueWOVersion types.Int64     `tfsdk:"value_wo_version"`
-	WorkspaceId    types.String    `tfsdk:"workspace_id"`
-	LastUpdated    types.String    `tfsdk:"last_updated"`
-	Tags           types.Set       `tfsdk:"tag_ids"`
-	Metadata       types.Map       `tfsdk:"metadata"`
-	ID             types.String    `tfsdk:"id"`
+	FolderPath     types.String            `tfsdk:"folder_path"`
+	EnvSlug        types.String            `tfsdk:"env_slug"`
+	Name           types.String            `tfsdk:"name"`
+	SecretReminder *SecretReminder         `tfsdk:"secret_reminder"`
+	Value          customtypes.SecretValue `tfsdk:"value"`
+	ValueWO        types.String            `tfsdk:"value_wo"`
+	ValueWOVersion types.Int64             `tfsdk:"value_wo_version"`
+	WorkspaceId    types.String            `tfsdk:"workspace_id"`
+	LastUpdated    types.String            `tfsdk:"last_updated"`
+	Tags           types.Set               `tfsdk:"tag_ids"`
+	Metadata       types.Map               `tfsdk:"metadata"`
+	ID             types.String            `tfsdk:"id"`
 }
 
 type SecretData struct {
@@ -148,6 +149,7 @@ func (r *secretResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			},
 			"value": schema.StringAttribute{
 				Description: "The value of the secret in plain text. This is required if `value_wo` is not set.",
+				CustomType:  customtypes.SecretValueType{},
 				Validators: []validator.String{
 					stringvalidator.ConflictsWith(path.MatchRoot("value_wo")),
 					stringvalidator.ConflictsWith(path.MatchRoot("value_wo_version")),
@@ -379,7 +381,7 @@ func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 				plan.LastUpdated = types.StringValue(readResponse.Secret.UpdatedAt)
 			}
 			if !plan.Value.IsNull() && !plan.Value.IsUnknown() {
-				plan.Value = types.StringValue(readResponse.Secret.SecretValue)
+				plan.Value = customtypes.NewSecretValue(readResponse.Secret.SecretValue)
 			}
 
 			if len(readResponse.Secret.SecretMetadata) > 0 {
@@ -480,7 +482,7 @@ func (r *secretResource) Read(ctx context.Context, req resource.ReadRequest, res
 		state.LastUpdated = types.StringValue(response.Secret.UpdatedAt)
 	}
 	if !isWriteOnly {
-		state.Value = types.StringValue(response.Secret.SecretValue)
+		state.Value = customtypes.NewSecretValue(response.Secret.SecretValue)
 	}
 
 	if len(response.Secret.Tags) > 0 {
@@ -658,11 +660,11 @@ func (r *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 			}
 
 			plan.Name = types.StringValue(readResponse.Secret.SecretKey)
-			if readResponse.Secret.UpdatedAt != "" {
+			if plan.LastUpdated.IsUnknown() && readResponse.Secret.UpdatedAt != "" {
 				plan.LastUpdated = types.StringValue(readResponse.Secret.UpdatedAt)
 			}
 			if !plan.Value.IsNull() && !plan.Value.IsUnknown() {
-				plan.Value = types.StringValue(readResponse.Secret.SecretValue)
+				plan.Value = customtypes.NewSecretValue(readResponse.Secret.SecretValue)
 			}
 
 			if len(readResponse.Secret.SecretMetadata) > 0 {
@@ -692,7 +694,9 @@ func (r *secretResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	if updatedSecret.UpdatedAt != "" {
+	// With ignore_changes on last_updated, Terraform plans the prior value, and an apply must return
+	// what was planned. The next refresh stores the new timestamp.
+	if plan.LastUpdated.IsUnknown() && updatedSecret.UpdatedAt != "" {
 		plan.LastUpdated = types.StringValue(updatedSecret.UpdatedAt)
 	}
 
