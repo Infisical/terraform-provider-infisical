@@ -312,9 +312,16 @@ func newSsoLdapHarness(t *testing.T) *ssoLdapHarness {
 
 func newSsoTestHarness(t *testing.T, backend *fakeLdapBackend, newResource func() resource.Resource) *ssoLdapHarness {
 	t.Helper()
+	h := newResourceTestHarness(t, backend.handler(), newResource)
+	h.backend = backend
+	return h
+}
+
+func newResourceTestHarness(t *testing.T, handler http.Handler, newResource func() resource.Resource) *ssoLdapHarness {
+	t.Helper()
 	ctx := context.Background()
 
-	httpServer := httptest.NewServer(backend.handler())
+	httpServer := httptest.NewServer(handler)
 	t.Cleanup(httpServer.Close)
 	client := &infisical.Client{Config: infisical.Config{
 		HttpClient:            resty.New().SetBaseURL(httpServer.URL),
@@ -344,7 +351,7 @@ func newSsoTestHarness(t *testing.T, backend *fakeLdapBackend, newResource func(
 		t.Fatal("schema type is not an object")
 	}
 
-	return &ssoLdapHarness{t: t, typeName: metadata.TypeName, backend: backend, server: server, schema: s, objType: objType, state: tftypes.NewValue(objType, nil)}
+	return &ssoLdapHarness{t: t, typeName: metadata.TypeName, server: server, schema: s, objType: objType, state: tftypes.NewValue(objType, nil)}
 }
 
 func (h *ssoLdapHarness) config(attributes map[string]any) tftypes.Value {
